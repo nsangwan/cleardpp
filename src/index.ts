@@ -1,0 +1,323 @@
+import { emitOps, OPS_APP as app } from "./opsTelemetry";
+import { base, compile, documents, hash, link } from "./compiler";
+import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
+import { samples, type Row } from "./samples";
+import { mcp, serverInfo, versions } from "./mcp";
+import { extract } from "./extract";
+import { page, passport, badge, routes } from "./pages";
+export { DppWorkspaceDO } from "./workspace";
+type Bindings = Env & {
+  POLAR_BENEFIT_ID?: string;
+  POLAR_ORGANIZATION_ID?: string;
+  PRO_KEY?: string;
+};
+const key = "5c6092d468ae1af94bb8fb58d7d04f63";
+const json = (data: unknown, status = 200) =>
+  Response.json(data, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+const fail = (error: string, status = 400) => json({ error }, status);
+const send = (body: string, type = "text/plain") =>
+  new Response(body, {
+    headers: {
+      "Content-Type": type + "; charset=utf-8",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+      Vary: "Accept, Authorization",
+    },
+  });
+const html = (body: string) => send(body, "text/html");
+async function licensed(env: Bindings, key: string) {
+  if (!key) return false;
+  if (env.PRO_KEY && hash(key) === hash(env.PRO_KEY)) return true;
+  if (!env.POLAR_BENEFIT_ID || !env.POLAR_ORGANIZATION_ID) return false;
+  const response = await fetch(
+    "https://api.polar.sh/v1/customer-portal/license-keys/validate",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key,
+        organization_id: env.POLAR_ORGANIZATION_ID,
+        benefit_id: env.POLAR_BENEFIT_ID,
+      }),
+    },
+  );
+  if (!response.ok) return false;
+  const p = await response.json<Row>();
+  return (
+    p.benefit_id === env.POLAR_BENEFIT_ID &&
+    p.status === "granted" &&
+    (!p.expires_at || Date.parse(p.expires_at) > Date.now())
+  );
+}
+async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
+  const u = new URL(req.url),
+    path = u.pathname,
+    q = u.searchParams,
+    post = req.method === "POST";
+  const db = env.DPP_DO.getByName("public-registry") as unknown as {
+    [K in "read" | "publish" | "invite" | "supplier" | "reserve"]: (
+      ...args: Parameters<import("./workspace").DppWorkspaceDO[K]>
+    ) => Promise<ReturnType<import("./workspace").DppWorkspaceDO[K]>>;
+  };
+  const bearer =
+    req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? "";
+  const funnel = (stage: "real_run" | "mcp_call") =>
+    emitOps(ctx, req, { app, kind: "funnel", stage, route: path });
+  const friction = (rule: string) =>
+    emitOps(ctx, req, {
+      app,
+      kind: "friction",
+      route: path,
+      category: "verifier_fail",
+      rule,
+      message: "Input needs correction",
+    });
+  if (req.method === "GET" && path === "/mcp")
+    return fail("POST required", 405);
+  if (!post && req.method !== "GET" && req.method !== "HEAD")
+    return fail("Method not allowed", 405);
+  if (!post) {
+    if (Object.hasOwn(routes, path))
+      return html(page(path, env.POLAR_CHECKOUT_URL, !!env.POLAR_BENEFIT_ID));
+    if (path === "/" + key + ".txt") return send(key);
+    if (path === "/robots.txt")
+      return send(
+        "User-agent: *\nAllow: /\nDisallow: /supplier/\nDisallow: /api/\nSitemap: " +
+          base +
+          "/sitemap.xml",
+      );
+    if (path === "/sitemap.xml")
+      return send(
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+          Object.keys(routes)
+            .map((p) => "<url><loc>" + base + p + "</loc></url>")
+            .join("") +
+          "</urlset>",
+        "application/xml",
+      );
+    if (path === "/llms.txt")
+      return send(
+        "# ClearDPP\nEU Battery Passport Edition · Article 77 from 18 February 2027\nMCP: " +
+          base +
+          "/mcp\n" +
+          Object.entries(routes)
+            .map(([p, t]) => "- [" + t + "](" + base + p + ")")
+            .join("\n"),
+      );
+    if (path === "/.well-known/mcp.json")
+      return json({
+        ...serverInfo,
+        transport: "streamable-http",
+        url: base + "/mcp",
+        protocolVersions: versions,
+      });
+    const m = path.match(/^\/01\/(\d{14})\/21\/([\w.-]+)(?:\/10\/([\w.-]+))?$/),
+      b = path.match(/^\/badge\/(\d{14})\/([\w.-]+)\.svg$/);
+    if (m || b || path === "/badge/demo.svg") {
+      const [, g, s, batch] = m ||
+        b || ["", samples[0].gtin, samples[0].serial];
+      const demo = samples
+        .slice(0, 2)
+        .find((r) => r.gtin === g && r.serial === s);
+      const record = demo
+        ? { row: demo, access: 2 }
+        : await db.read(g + "/" + s, bearer);
+      if (!record || (m && (record.row.batch || "") !== (batch || "")))
+        return fail("Passport not found", 404);
+      const r = record.row;
+      if (!m) return send(badge(r), "image/svg+xml");
+      if (
+        q.get("format") === "jsonld" ||
+        /application\/(ld\+)?json/i.test(req.headers.get("accept") || "")
+      ) {
+        const tier = q.get("tier") || "public",
+          level = ["public", "legitimate_interest", "authority"].indexOf(tier);
+        if (level < 0 || level > record.access)
+          return fail("Tier access denied", 403);
+        return send(
+          JSON.stringify((documents(r).tiers as Row)[tier]),
+          "application/ld+json",
+        );
+      }
+      return html(passport(r, !!demo));
+    }
+  }
+  const supplier = path.match(/^\/(api\/v1\/)?supplier\/([a-f0-9.-]+)$/);
+  if (supplier && !post) {
+    const result = await db.supplier(supplier[2], undefined, bearer);
+    return supplier[1] || result.status !== 200
+      ? json(result.body, result.status)
+      : html(page("/supplier", "", false));
+  }
+  if (!post) return fail("Not found", 404);
+  if (req.headers.has("Origin") && req.headers.get("Origin") !== u.origin)
+    return fail("Origin denied", 403);
+  if (!req.headers.get("content-type")?.includes("application/json"))
+    return fail("Send JSON", 415);
+  if (Number(req.headers.get("content-length")) > 500000)
+    return fail("Input too large", 413);
+  const raw = await req.text();
+  if (raw.length > 500000) return fail("Input too large", 413);
+  let body: Row;
+  try {
+    body = JSON.parse(raw);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw Error();
+  } catch {
+    return path === "/mcp"
+      ? json({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error" },
+        })
+      : fail("Invalid JSON");
+  }
+  if (supplier?.[1]) {
+    const result = await db.supplier(supplier[2], body);
+    if (result.status === 422) friction("supplier");
+    return json(result.body, result.status);
+  }
+  const account = async () => {
+    const pro = await licensed(env, bearer);
+    return {
+      pro,
+      id: hash(pro ? bearer : req.headers.get("cf-connecting-ip") || "local"),
+    };
+  };
+  async function run(i: number, args: Row) {
+    if (i === 2)
+      return categories.includes(args.batteryCategory) &&
+        Number.isFinite(args.ratedEnergyKwh) &&
+        args.ratedEnergyKwh > 0
+        ? json(scope(args))
+        : fail("Specify category and positive kWh.");
+    if (i === 1) {
+      const result = validateGs1DigitalLink(
+        typeof args.uri === "string" ? args.uri : "",
+      );
+      if (!result.valid) friction("DPP-05");
+      return json(result);
+    }
+    const rows: Row[] = args.rows ?? [args.row ?? args];
+    if (
+      !Array.isArray(rows) ||
+      !rows.length ||
+      rows.length > 50 ||
+      rows.some((r) => !r || typeof r !== "object" || Array.isArray(r))
+    )
+      return fail("Supply 1–50 battery records.");
+    const reports = rows.map(verify);
+    const bad = reports.findIndex((x) => !x.valid);
+    if (bad >= 0) {
+      friction(reports[bad].checks.find((c) => c.status === "fail")!.id);
+      return json(
+        { ...reports[bad], rowNumber: bad + 1 },
+        path === "/api/verify" ? 200 : 422,
+      );
+    }
+    if (path === "/api/verify")
+      return json({ ...reports[0], qrSvg: compile(rows[0]).qrSvg });
+    const demo =
+      rows.length === 1 &&
+      samples
+        .slice(0, 2)
+        .some(
+          (s) =>
+            JSON.stringify(documents(s)) === JSON.stringify(documents(rows[0])),
+        );
+    let tokens: Row[] = [];
+    if (!demo) {
+      if (
+        rows.some((r) =>
+          samples
+            .slice(0, 2)
+            .some(
+              (s) =>
+                s.gtin === r.gtin.padStart(14, "0") && s.serial === r.serial,
+            ),
+        )
+      )
+        return fail("Demo identifiers are reserved. Change the serial.", 409);
+      const { id, pro } = await account();
+      if (rows.length > 1 && !pro)
+        return fail("Bulk compilation requires Pro.", 402);
+      const result = await db.publish(id, pro, rows);
+      if ("error" in result) return fail(result.error, result.status);
+      tokens = result.tokens;
+    }
+    const results = rows.map((r, i) => ({
+      ...reports[i],
+      ...compile(r),
+      accessTokens: tokens[i],
+    }));
+    return json(rows.length === 1 ? results[0] : { results });
+  }
+  if (path === "/mcp") {
+    if (body.method === "tools/call") funnel("mcp_call");
+    return mcp(body, run);
+  }
+  if (path === "/api/compile" || path === "/api/check-url") funnel("real_run");
+  if (path === "/api/check-url") return run(1, body);
+  if (path === "/api/verify" || path === "/api/compile") return run(0, body);
+  if (path === "/api/license")
+    return json({ pro: await licensed(env, bearer) });
+  if (path === "/api/invite") {
+    const invite = await db.invite(body.row ?? body);
+    return json({ ...invite, url: u.origin + "/supplier/" + invite.token });
+  }
+  if (path === "/api/extract") {
+    const text = String(body.text ?? "");
+    let rows: Row[] = [];
+    try {
+      rows = extract(text);
+    } catch {}
+    if (!rows.length && body.ai === true) {
+      const { id, pro } = await account();
+      if (!(await db.reserve(id, true, pro)))
+        return fail("AI allowance reached", 429);
+      const result = (await env.AI.run(
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        {
+          messages: [
+            {
+              role: "system",
+              content:
+                "Extract only supplied values as one JSON object using these keys: " +
+                Object.keys(samples[0]).join(","),
+            },
+            { role: "user", content: text.slice(0, 16000) },
+          ],
+          max_tokens: 1800,
+        },
+      )) as Row;
+      try {
+        rows = extract(
+          String(result.response).replace(/\x60\x60\x60(json)?/g, ""),
+        );
+      } catch {}
+    }
+    return rows.length
+      ? json({ rows })
+      : fail("No matching fields. Use the template or try AI extraction.", 422);
+  }
+  return fail("Not found", 404);
+}
+export default {
+  async fetch(req: Request, env: Bindings, ctx: ExecutionContext) {
+    try {
+      return await handle(req, env, ctx);
+    } catch {
+      emitOps(ctx, undefined, {
+        app,
+        kind: "error",
+        route: "/worker",
+        errorName: "WorkerError",
+        message: "Request processing failed",
+      });
+      return fail("Unable to process request", 500);
+    }
+  },
+};

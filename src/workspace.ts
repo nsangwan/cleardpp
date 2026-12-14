@@ -1,0 +1,138 @@
+import { DurableObject } from "cloudflare:workers";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { hash, pick } from "./compiler";
+import { supplierFields, type Row } from "./samples";
+import { verify } from "./verifier";
+const secret = () => randomBytes(32).toString("hex");
+type Entry = { v: string };
+export class DppWorkspaceDO extends DurableObject<Env> {
+  private sql = this.ctx.storage.sql;
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY,v TEXT NOT NULL)",
+    );
+    if (!this.get("secret")) this.put("secret", secret());
+  }
+  private get(k: string): Row | undefined {
+    const v = this.sql
+      .exec<Entry>("SELECT v FROM state WHERE k=?", k)
+      .toArray()[0]?.v;
+    return v && JSON.parse(v);
+  }
+  private put(k: string, v: unknown) {
+    this.sql.exec(
+      "INSERT OR REPLACE INTO state VALUES(?,?)",
+      k,
+      JSON.stringify(v),
+    );
+  }
+  reserve(id: string, ai: boolean, pro: boolean, n = 1) {
+    const k = [
+      ai ? "ai" : "compile",
+      new Date().toISOString().slice(0, 7),
+      id,
+    ].join(":");
+    const used = this.get(k)?.used ?? 0;
+    if (used + n > (pro ? (ai ? 100 : Infinity) : 2)) return false;
+    this.put(k, { used: used + n });
+    return true;
+  }
+  publish(
+    id: string,
+    pro: boolean,
+    rows: Row[],
+  ): { error: string; status: number } | { tokens: Row[] } {
+    const keys = rows.map(
+      (r) => "passport:" + r.gtin.padStart(14, "0") + "/" + r.serial,
+    );
+    if (new Set(keys).size !== keys.length || keys.some((k) => this.get(k)))
+      return {
+        error: "GTIN and serial already published. Use a unique serial.",
+        status: 409,
+      };
+    return this.ctx.storage.transactionSync(() => {
+      if (!this.reserve(id, false, pro, rows.length))
+        return { error: "Monthly passport allowance reached.", status: 429 };
+      const tokens = rows.map((row, i) => {
+        const authority = secret(),
+          legitimate_interest = secret();
+        this.put(keys[i], {
+          row,
+          authority: hash(authority),
+          legitimate_interest: hash(legitimate_interest),
+        });
+        return { authority, legitimate_interest };
+      });
+      return { tokens };
+    });
+  }
+  read(key: string, token: string) {
+    const rec = this.get("passport:" + key);
+    if (!rec) return null;
+    return {
+      row: rec.row as Row,
+      access:
+        hash(token) === rec.authority
+          ? 2
+          : hash(token) === rec.legitimate_interest
+            ? 1
+            : 0,
+    };
+  }
+  private sign(id: string) {
+    return createHmac("sha256", String(this.get("secret")))
+      .update(id)
+      .digest("hex");
+  }
+  invite(row: Row) {
+    const id = crypto.randomUUID(),
+      receipt = secret();
+    this.put("invite:" + id, {
+      row,
+      expires: Date.now() + 604800000,
+      receipt: hash(receipt),
+    });
+    return { token: id + "." + this.sign(id), receipt };
+  }
+  supplier(
+    token: string,
+    data?: Row,
+    receipt?: string,
+  ): { status: number; body: Row } {
+    const [id, sig, ...rest] = token.split(".");
+    const record = this.get("invite:" + id);
+    if (
+      !record ||
+      rest.length ||
+      !/^[a-f0-9]{64}$/.test(sig) ||
+      !timingSafeEqual(Buffer.from(sig), Buffer.from(this.sign(id))) ||
+      record.expires <= Date.now()
+    )
+      return { status: 404, body: { error: "Invalid or expired link." } };
+    if (receipt && hash(receipt) === record.receipt)
+      return {
+        status: 200,
+        body: record.locked ? { row: record.row } : { pending: true },
+      };
+    if (record.locked)
+      return { status: 410, body: { error: "Already submitted." } };
+    if (!data)
+      return {
+        status: 200,
+        body: { fields: supplierFields, model: record.row.model },
+      };
+    const row = { ...record.row, ...pick(data, supplierFields) };
+    const report = verify(row);
+    if (!report.valid || supplierFields.some((k) => !Object.hasOwn(data, k)))
+      return {
+        status: 422,
+        body: {
+          error: "Complete all supplier fields and resolve failed checks.",
+          checks: report.checks.filter((c) => c.status === "fail"),
+        },
+      };
+    this.put("invite:" + id, { ...record, row, locked: true });
+    return { status: 200, body: { locked: true } };
+  }
+}

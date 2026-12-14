@@ -1,0 +1,424 @@
+* {
+  box-sizing: border-box;
+}
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 20px;
+}
+body {
+  margin: 0;
+  background: #f8f9f4;
+  color: #191e1b;
+  font:
+    16px/1.5 Arial,
+    Helvetica,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+main,
+nav,
+footer {
+  width: min(1140px, 92%);
+  margin: auto;
+}
+header {
+  border-bottom: 1px solid #daddd4;
+  background: white;
+}
+nav,
+.actions,
+.bar,
+.deadline,
+.brand,
+footer,
+.preview {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+nav {
+  height: 74px;
+  gap: 32px;
+  font-size: 14px;
+}
+a {
+  color: inherit;
+  font-weight: 600;
+  text-underline-offset: 4px;
+}
+nav a,
+.btn,
+.brand,
+.secondary {
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+.brand {
+  font-size: 23px;
+  letter-spacing: -1px;
+  gap: 9px;
+  margin-right: auto;
+  font-weight: 800;
+}
+.brand img {
+  border-radius: 7px;
+}
+nav .upgrade {
+  background: #202520;
+  color: white;
+  padding: 9px 17px;
+  border-radius: 7px;
+}
+.hero,
+.grid,
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+}
+.hero {
+  grid-template-columns: 1.3fr 1fr;
+  align-items: center;
+  padding: 54px 0 46px;
+}
+.hero img {
+  width: 100%;
+}
+small,
+.deadline strong,
+#score,
+.tag {
+  font:
+    bold 12px/1.55 ui-monospace,
+    monospace;
+  letter-spacing: 1px;
+}
+i {
+  display: inline-block;
+  background: #ffcb00;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.08;
+}
+h1 {
+  font-size: clamp(40px, 5vw, 69px);
+  letter-spacing: -0.06em;
+  margin: 16px 0;
+}
+h1 span {
+  color: #e8b900;
+}
+.hero p {
+  font-size: 19px;
+  max-width: 510px;
+  margin: 20px 0 28px;
+  color: #515750;
+}
+p {
+  color: #535a55;
+}
+.btn,
+button,
+.secondary {
+  font: 600 15px Arial;
+  display: inline-block;
+  border: 1px solid transparent;
+  background: #ffce00;
+  color: #161b18;
+  border-radius: 7px;
+  padding: 15px 21px;
+  cursor: pointer;
+}
+.secondary {
+  border-color: #c9cec5;
+  background: white;
+}
+button:hover,
+.btn:hover,
+.secondary:hover {
+  background: #ffe05e;
+  text-decoration: none;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.deadline {
+  background: #252b26;
+  color: white;
+  padding: 16px 22px;
+  border-radius: 9px;
+  font-size: 15px;
+}
+.deadline strong,
+.tag {
+  background: #ffce00;
+  color: #21231f;
+  padding: 4px 9px;
+  border-radius: 4px;
+}
+.deadline a {
+  margin-left: auto;
+  font-size: 14px;
+}
+#workbench,
+.note {
+  margin: 44px 0;
+}
+.bar {
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.bar a,
+article,
+footer,
+.note {
+  font-size: 14px;
+}
+h2 {
+  font-size: 31px;
+  letter-spacing: -1.3px;
+}
+h3 {
+  font-size: 21px;
+  letter-spacing: -0.6px;
+}
+article {
+  padding: 25px;
+  border-radius: 13px;
+  border: 1px solid #d8ddd4;
+  background: white;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-bottom: 16px;
+  box-shadow: 0 2px 4px #24271d05;
+}
+.grid {
+  align-items: start;
+}
+article .secondary {
+  font-size: 14px;
+  padding: 10px 14px;
+}
+input,
+select,
+textarea {
+  display: block;
+  background: #fcfdfb;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #ccd2ca;
+  border-radius: 6px;
+  margin: 6px 0 14px;
+  font: 15px Arial;
+  color: inherit;
+}
+select {
+  font-weight: bold;
+  background: #f6f7f2;
+}
+input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+}
+textarea {
+  min-height: 125px;
+}
+details {
+  border-top: 1px solid #e2e4dc;
+}
+summary {
+  cursor: pointer;
+  padding: 16px 0;
+  font-weight: bold;
+  font-size: 16px;
+}
+label {
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+.fields {
+  gap: 2px 14px;
+}
+#score,
+.tag {
+  letter-spacing: 0;
+  font-size: 14px;
+}
+#score {
+  color: #176345;
+  background: #e2f6e9;
+  padding: 6px 11px;
+  border-radius: 5px;
+}
+.preview {
+  margin: 20px 0;
+  background: #f6f7f2;
+  padding: 14px;
+  border-radius: 9px;
+}
+.preview p {
+  margin: 6px 0;
+}
+.preview > div {
+  min-width: 0;
+}
+#qr {
+  flex: 0 0 124px;
+}
+#qr svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+#uri {
+  font: 13px/1.5 monospace;
+  margin-top: 7px;
+}
+.fail,
+#score.fail {
+  color: #9c301e;
+  background: #fff0eb;
+}
+.warning {
+  color: #835600;
+  background: #fff8dc;
+}
+.pass {
+  color: #176345;
+}
+.check {
+  padding: 7px;
+  border-bottom: 1px solid #eee;
+}
+#compile {
+  width: 100%;
+}
+#output > * {
+  margin: 10px 8px 0 0;
+}
+#output a {
+  display: block;
+}
+#output img {
+  max-width: 100%;
+}
+.sub {
+  font-size: clamp(32px, 4.5vw, 52px);
+  margin: 42px 0 26px;
+}
+.note {
+  max-width: 790px;
+  line-height: 1.7;
+}
+.narrow {
+  max-width: 660px;
+  margin: 42px auto;
+}
+.narrow h3 {
+  margin-top: 26px;
+}
+progress {
+  width: 100%;
+  accent-color: #197753;
+}
+footer {
+  flex-wrap: wrap;
+  border-top: 1px solid #daddd4;
+  margin-top: 60px;
+  padding: 28px 0 50px;
+}
+footer div {
+  margin-right: auto;
+}
+footer p {
+  width: 100%;
+  margin: 0;
+}
+@media (max-width: 780px) {
+  nav {
+    gap: 14px;
+    height: 64px;
+    font-size: 13px;
+  }
+  nav a:nth-child(2),
+  nav a:nth-child(4) {
+    display: none;
+  }
+  .brand {
+    font-size: 19px;
+  }
+  .hero,
+  .grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .hero {
+    padding: 32px 0 20px;
+  }
+  .hero img {
+    width: 70%;
+    max-width: 330px;
+    margin: 10px auto;
+  }
+  .hero p {
+    font-size: 17px;
+  }
+  .actions {
+    gap: 8px;
+  }
+  .btn,
+  .secondary {
+    padding: 13px 10px;
+    font-size: 14px;
+  }
+  .deadline {
+    font-size: 13px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 13px;
+  }
+  .deadline span {
+    order: 3;
+  }
+  article {
+    padding: 16px;
+  }
+  h2 {
+    font-size: 24px;
+  }
+  .bar a {
+    font-size: 12px;
+  }
+  .preview {
+    gap: 9px;
+    padding: 8px;
+  }
+  #qr {
+    flex-basis: 95px;
+  }
+  .preview small {
+    font-size: 10px;
+  }
+  #uri {
+    font-size: 11px;
+  }
+  #score {
+    font-size: 12px;
+  }
+  #workbench {
+    margin-top: 30px;
+  }
+  nav .upgrade {
+    padding: 7px 9px;
+  }
+}

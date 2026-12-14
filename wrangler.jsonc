@@ -1,0 +1,17 @@
+{
+  "name": "cleardpp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "account_id": "ebab7ac149fc15a373ae1a6a7043f8c8",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "ai": { "binding": "AI" },
+  "durable_objects": {
+    "bindings": [{ "name": "DPP_DO", "class_name": "DppWorkspaceDO" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DppWorkspaceDO"] }],
+  "vars": {
+    "SENTRY_DSN": "https://cfa8fc9e15b7b45bdfafe7f8ad92f62c@o4511750465650688.ingest.de.sentry.io/4512598227812432",
+    "POLAR_CHECKOUT_URL": "mailto:hello@preps.in?subject=ClearDPP%20Pro%20(%2499%2Fmo)%20Activation",
+  },
+}

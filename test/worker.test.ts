@@ -1,0 +1,317 @@
+import { expect, it } from "vitest";
+import { exports, env } from "cloudflare:workers";
+import { samples, supplierFields, type Row } from "../src/samples";
+import {
+  link,
+  compile,
+  hash,
+  pick,
+  restricted,
+  confidential,
+} from "../src/compiler";
+import { verify, mod10, scope, validateGs1DigitalLink } from "../src/verifier";
+import { routes } from "../src/pages";
+import { tools, versions } from "../src/mcp";
+import { extract } from "../src/extract";
+const r = samples[0],
+  path = new URL(link(r)).pathname;
+const get = (p: string, headers: Record<string, string> = {}) =>
+  exports.default.fetch("https://unit.test" + p, { headers });
+const post = (p: string, data: any, ip = "192.0.2.1") =>
+  exports.default.fetch("https://unit.test" + p, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+    body: JSON.stringify(data),
+  });
+const mutations: Row[] = [
+  { gtin: "１２３４５６７８" },
+  { gtin: "04260731420015" },
+  { serial: "a/b" },
+  { batch: "x".repeat(21) },
+  { gs1DigitalLink: link(r).replace("dpp", "bad") },
+  { economicOperatorEori: "" },
+  { manufacturingDate: "2027-02-29" },
+  { taricCode: "85075000" },
+  { batteryCategory: "BIKE" },
+  { massKg: 0 },
+  { ratedEnergyKwh: 720 },
+  { minVoltageV: 49 },
+  { cycleLifeCount: 99 },
+  { cellFormFactor: "pack" },
+  { carbonFootprintKgCo2ePerKwh: 0 },
+  { cfDistributionPct: 7 },
+  { carbonFootprintClass: "F" },
+  { recycledNickelPct: -1 },
+  { recycledLithiumPct: 5 },
+  { cadmiumPpm: 21 },
+  { disassemblyManualUrl: "http://example.org" },
+  { docReference: "" },
+  { ceMarked: false },
+  { tiers: { public: { testReportRef: "secret" } } },
+  { registry: { payloadSha256: "bad" } },
+  { gs1DigitalLink: "x".repeat(257) },
+];
+mutations.forEach((mutation, i) =>
+  it(
+    "DPP-" +
+      String(i + 1).padStart(2, "0") +
+      " rejects " +
+      Object.keys(mutation),
+    () => {
+      const result = verify({ ...r, ...mutation });
+      expect(result.checks[i]).toMatchObject({
+        id: "DPP-" + String(i + 1).padStart(2, "0"),
+        status: i === 18 ? "warning" : "fail",
+        severity: i === 18 ? "warning" : "error",
+      });
+      expect(result.valid).toBe(i === 18);
+    },
+  ),
+);
+for (const s of samples.slice(0, 2))
+  it("passes " + s.model, () => {
+    const report = verify(s);
+    expect(report.checks).toHaveLength(26);
+    expect(report.checks.filter((x) => x.status !== "pass")).toEqual([]);
+  });
+it("reports independent draft errors", () =>
+  expect(
+    verify(samples[2])
+      .checks.filter((c) => c.status === "fail")
+      .map((c) => c.id),
+  ).toEqual(expect.arrayContaining(["DPP-02", "DPP-06", "DPP-11", "DPP-17"])));
+it.each(["96385074", "036000291452", "4006381333931", "04260731420010"])(
+  "GTIN %s",
+  (g) => {
+    expect(mod10(g)).toBe(true);
+    expect(
+      validateGs1DigitalLink("https://g.org/01/" + g + "/21/A/10/B"),
+    ).toMatchObject({ valid: true, gtin: g.padStart(14, "0"), batch: "B" });
+  },
+);
+it("compressed digital link", () =>
+  expect(
+    validateGs1DigitalLink("https://dlnkd.tn.gg/DBHKVAdpQgqrCg"),
+  ).toMatchObject({ valid: true, gtin: "09780345418913", serial: "43786" }));
+it("rejects insecure and invalid serial", () =>
+  expect(
+    validateGs1DigitalLink("http://g.org/01/96385074/21/!").errors.length,
+  ).toBeGreaterThan(1));
+it("warns for long URL", () =>
+  expect(
+    validateGs1DigitalLink(
+      "https://" +
+        "a".repeat(52) +
+        "." +
+        "b".repeat(52) +
+        ".de/01/96385074/21/A",
+    ).warnings,
+  ).toHaveLength(1));
+it.each([
+  ["EV", 0.1, true],
+  ["LMT", 0.01, true],
+  ["INDUSTRIAL", 2, false],
+  ["INDUSTRIAL", 2.001, true],
+  ["SLI", 5, false],
+  ["PORTABLE", 4, false],
+] as const)("scope %s %s", (batteryCategory, ratedEnergyKwh, expected) =>
+  expect(scope({ batteryCategory, ratedEnergyKwh }).mandatory).toBe(expected),
+);
+it("5% electrical boundary", () => {
+  for (const [v, ok] of [
+    [95, true],
+    [105, true],
+    [94.9, false],
+    [105.01, false],
+  ] as const)
+    expect(
+      verify({
+        ...r,
+        ratedEnergyKwh: 1,
+        nominalVoltageV: v,
+        ratedCapacityAh: 10,
+      }).checks[10].status === "pass",
+    ).toBe(ok);
+});
+it.each([1, 14.9, 251, 1000])("carbon advisory %s", (value) =>
+  expect(
+    verify({ ...r, carbonFootprintKgCo2ePerKwh: value }).checks[14].status,
+  ).toBe("warning"),
+);
+it("country code", () =>
+  expect(verify({ ...r, manufacturingCountry: "ZZ" }).valid).toBe(false));
+it("calendar order", () =>
+  expect(verify({ ...r, placingOnMarketDate: "2026-01-01" }).valid).toBe(
+    false,
+  ));
+it("separates tiers", () => {
+  const { tiers } = compile(r);
+  for (const k of restricted) {
+    expect(tiers.public).not.toHaveProperty(k);
+    expect(tiers.legitimate_interest).toHaveProperty(k);
+  }
+  for (const k of confidential) {
+    expect(tiers.public).not.toHaveProperty(k);
+    expect(tiers.legitimate_interest).not.toHaveProperty(k);
+    expect(tiers.authority).toHaveProperty(k);
+  }
+});
+it("registry matches exact bytes", async () => {
+  const c = compile(r);
+  expect(c.registry).toMatchObject({
+    uniqueProductIdentifier: link(r),
+    economicOperatorEori: r.economicOperatorEori,
+    schemaVersion: "eu-dpp-registry-2026-1778-v1",
+    payloadSha256: hash(await (await get(path + "?format=jsonld")).text()),
+  });
+});
+it("QR includes modules", () => {
+  const svg = compile(r).qrSvg;
+  expect(svg).toContain("<svg");
+  expect(svg.length).toBeGreaterThan(1000);
+});
+it("resolver HTML redaction", async () => {
+  const html = await (await get(path)).text();
+  expect(html).toContain("Compiled & Verified by ClearDPP");
+  expect(html).not.toContain(r.economicOperatorEori);
+});
+it.each(["application/json", "application/ld+json"])(
+  "negotiates %s",
+  async (accept) => {
+    const res = await get(path, { accept });
+    expect(res.headers.get("content-type")).toContain("application/ld+json");
+    expect(await res.json()).toMatchObject({
+      "@type": "BatteryPassport",
+      "@id": link(r),
+    });
+  },
+);
+it("demo authority", async () =>
+  expect(
+    await (await get(path + "?format=jsonld&tier=authority")).json(),
+  ).toHaveProperty("testReportRef"));
+it("new batched passport enforces token levels", async () => {
+  const row = { ...r, serial: "NEW", batch: "A" };
+  const data = await (await post("/api/compile", row)).json<Row>();
+  const p = new URL(link(row)).pathname + "?format=jsonld&tier=authority";
+  expect((await get(p)).status).toBe(403);
+  expect(
+    (
+      await get(p, {
+        Authorization: "Bearer " + data.accessTokens.legitimate_interest,
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (await get(p, { Authorization: "Bearer " + data.accessTokens.authority }))
+      .status,
+  ).toBe(200);
+  expect((await get(p.replace("/10/A", ""))).status).toBe(404);
+  expect((await post("/api/compile", row)).status).toBe(409);
+});
+it("free quota across API", async () => {
+  for (let i = 0; i < 3; i++)
+    expect(
+      (await post("/api/compile", { ...r, serial: "quota" + i }, "192.0.2.2"))
+        .status,
+    ).toBe(i === 2 ? 429 : 200);
+});
+it("pro and free AI budgets", async () => {
+  const db = env.DPP_DO.getByName("budget");
+  for (const n of [2, 100]) {
+    expect(await db.reserve(String(n), true, n === 100, n)).toBe(true);
+    expect(await db.reserve(String(n), true, n === 100)).toBe(false);
+  }
+  expect(await db.reserve("pro", false, true, 10000)).toBe(true);
+});
+it("rejects unpaid bulk", async () =>
+  expect(
+    (
+      await post("/api/compile", {
+        rows: samples.slice(0, 2).map((s) => ({ ...s, serial: "bulk" })),
+      })
+    ).status,
+  ).toBe(402));
+it("supplier validation, receipt and replay", async () => {
+  const { token, receipt } = await (
+    await post("/api/invite", { row: r })
+  ).json<Row>();
+  const p = "/api/v1/supplier/" + token;
+  expect((await get("/supplier/" + token)).status).toBe(200);
+  expect((await get(p + "a")).status).toBe(404);
+  expect((await post(p, { ...r, recycledLithiumPct: 101 })).status).toBe(422);
+  expect((await post(p, pick(r, supplierFields))).status).toBe(200);
+  expect((await post(p, r)).status).toBe(410);
+  expect(
+    await (await get(p, { Authorization: "Bearer " + receipt })).json(),
+  ).toMatchObject({ row: r });
+});
+it.each(["/badge/demo.svg", "/badge/" + r.gtin + "/" + r.serial + ".svg"])(
+  "badge %s",
+  async (p) => {
+    const res = await get(p);
+    expect(res.headers.get("content-type")).toContain("image/svg+xml");
+    expect(await res.text()).toContain("26/26 Verified");
+  },
+);
+it("parses CSV and key values", () => {
+  expect(extract("gtin,massKg\n01234567,12")[0]).toEqual({
+    gtin: "01234567",
+    massKg: 12,
+  });
+  expect(extract("massKg: 2")[0].massKg).toBe(2);
+});
+it("local JSON-LD extraction", async () =>
+  expect(
+    await (
+      await post("/api/extract", {
+        text: JSON.stringify(compile(r).tiers.public),
+      })
+    ).json(),
+  ).toMatchObject({ rows: [{ gtin: r.gtin }] }));
+it("URL API", async () =>
+  expect(
+    await (await post("/api/check-url", { uri: link(r) })).json(),
+  ).toMatchObject({ valid: true }));
+const rpc = async (method: string, params: Row = {}) =>
+  (await post("/mcp", { jsonrpc: "2.0", id: 1, method, params })).json<Row>();
+it.each(versions)("MCP %s", async (protocolVersion) =>
+  expect(
+    (await rpc("initialize", { protocolVersion })).result.protocolVersion,
+  ).toBe(protocolVersion),
+);
+it("MCP tools and ping", async () => {
+  expect((await rpc("tools/list")).result.tools).toHaveLength(3);
+  expect((await rpc("ping")).result).toEqual({});
+});
+tools.forEach((t, i) =>
+  it(t.name, async () => {
+    const response = await rpc("tools/call", {
+      name: t.name,
+      arguments: i === 1 ? { uri: link(r) } : r,
+    });
+    expect(response.result.isError).toBe(false);
+    expect(response.result.structuredContent).toHaveProperty(
+      ["qrSvg", "valid", "mandatory"][i],
+    );
+  }),
+);
+it("GET MCP", async () => expect((await get("/mcp")).status).toBe(405));
+it("notification", async () =>
+  expect(
+    (
+      await post("/mcp", {
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
+      })
+    ).status,
+  ).toBe(202));
+for (const p of [
+  ...Object.keys(routes),
+  "/robots.txt",
+  "/llms.txt",
+  "/sitemap.xml",
+  "/.well-known/mcp.json",
+  "/5c6092d468ae1af94bb8fb58d7d04f63.txt",
+])
+  it("discovery " + p, async () => expect((await get(p)).status).toBe(200));

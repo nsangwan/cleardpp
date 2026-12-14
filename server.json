@@ -1,0 +1,14 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.nsangwan/cleardpp",
+  "title": "ClearDPP",
+  "description": "Verify EU Battery Passports (Feb 2027), GS1 Digital Links, JSON-LD & QR codes.",
+  "version": "1.0.0",
+  "websiteUrl": "https://dpp.preps.in",
+  "repository": {
+    "url": "https://github.com/nsangwan/cleardpp",
+    "source": "github",
+    "id": "1495838965"
+  },
+  "remotes": [{ "type": "streamable-http", "url": "https://dpp.preps.in/mcp" }]
+}

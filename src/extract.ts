@@ -1,0 +1,36 @@
+import { parse } from "csv-parse/sync";
+import { samples, type Row } from "./samples";
+export function extract(raw: string): Row[] {
+  const text = raw.trim();
+  let data: unknown;
+  if (/^[\[{]/.test(text)) data = JSON.parse(text);
+  else if (text.split("\n")[0].includes(","))
+    data = parse(text, {
+      columns: true,
+      trim: true,
+      skip_empty_lines: true,
+      bom: true,
+    });
+  else
+    data = Object.fromEntries(
+      text
+        .split("\n")
+        .map((l) => l.match(/^([\w]+)\s*:\s*(.+)$/)?.slice(1))
+        .filter(Boolean) as string[][],
+    );
+  return (Array.isArray(data) ? data : [data])
+    .map((o) => {
+      const row: Row = {};
+      for (const [k, v] of Object.entries(o ?? {})) {
+        if (!Object.hasOwn(samples[0], k)) continue;
+        row[k] =
+          typeof v === "string" && typeof samples[0][k] === "number" && v.trim()
+            ? Number(v)
+            : k === "ceMarked" && typeof v === "string"
+              ? v === "true"
+              : v;
+      }
+      return row;
+    })
+    .filter((r) => Object.keys(r).length);
+}
