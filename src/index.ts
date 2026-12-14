@@ -1,4 +1,4 @@
-import { emitOps, OPS_APP as app } from "./opsTelemetry";
+import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { samples, type Row } from "./samples";
@@ -67,14 +67,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? "";
   const funnel = (stage: "real_run" | "mcp_call") =>
     emitOps(ctx, req, { app, kind: "funnel", stage, route: path });
-  const friction = (rule: string) =>
+  const friction = (rule: string, message?: string) =>
     emitOps(ctx, req, {
       app,
       kind: "friction",
       route: path,
       category: "verifier_fail",
       rule,
-      message: "Input needs correction",
+      message: sanitizeOpsMessage(message ?? "") || "Input needs correction",
     });
   if (req.method === "GET" && path === "/mcp")
     return fail("POST required", 405);
@@ -177,7 +177,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   if (supplier?.[1]) {
     const result = await db.supplier(supplier[2], body);
-    if (result.status === 422) friction("supplier");
+    if (result.status === 422)
+      friction(
+        "supplier",
+        result.body.checks?.[0]?.message ?? result.body.error,
+      );
     return json(result.body, result.status);
   }
   const account = async () => {
@@ -198,7 +202,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       const result = validateGs1DigitalLink(
         typeof args.uri === "string" ? args.uri : "",
       );
-      if (!result.valid) friction("DPP-05");
+      if (!result.valid) friction("DPP-05", result.errors[0]);
       return json(result);
     }
     const rows: Row[] = args.rows ?? [args.row ?? args];
@@ -212,7 +216,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const reports = rows.map(verify);
     const bad = reports.findIndex((x) => !x.valid);
     if (bad >= 0) {
-      friction(reports[bad].checks.find((c) => c.status === "fail")!.id);
+      const failed = reports[bad].checks.find((c) => c.status === "fail")!;
+      friction(failed.id, failed.message);
       return json(
         { ...reports[bad], rowNumber: bad + 1 },
         path === "/api/verify" ? 200 : 422,

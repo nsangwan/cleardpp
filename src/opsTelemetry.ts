@@ -203,7 +203,7 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
     import.meta as unknown as { env?: { VITEST?: unknown; MODE?: string } }
   ).env;
   if (metaEnv?.VITEST || metaEnv?.MODE === "test") {
-    return true;
+    return request?.headers.get("x-ops-capture") !== "1";
   }
   const g = globalThis as Record<string, unknown>;
   if (g.__vitest_worker__ || g.__vitest_environment__) {

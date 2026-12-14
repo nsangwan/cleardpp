@@ -1,4 +1,9 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import {
+  createExecutionContext,
+  waitOnExecutionContext,
+} from "cloudflare:test";
+import worker from "../src/index";
 import { exports, env } from "cloudflare:workers";
 import { samples, supplierFields, type Row } from "../src/samples";
 import {
@@ -23,6 +28,68 @@ const post = (p: string, data: any, ip = "192.0.2.1") =>
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
     body: JSON.stringify(data),
   });
+async function captureFriction(route: string, data: Row) {
+  const events: Row[] = [];
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (url, init) => {
+      if (url === "https://ops.preps.in/v1/ingest" && init?.method === "POST")
+        events.push(JSON.parse(String(init.body)));
+      return new Response(null, { status: 204 });
+    });
+  try {
+    const ctx = createExecutionContext();
+    const request = new Request("https://unit.test" + route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ops-capture": "1" },
+      body: JSON.stringify(data),
+    });
+    await worker.fetch(request, env, ctx);
+    await waitOnExecutionContext(ctx);
+    return events.find((event) => event.kind === "friction");
+  } finally {
+    mock.mockRestore();
+  }
+}
+
+it("friction telemetry preserves the first MCP Digital Link error", async () => {
+  const uri = "http://g.org/01/96385074/21/!";
+  const event = await captureFriction("/mcp", {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "validate_gs1_digital_link", arguments: { uri } },
+  });
+  expect(event).toMatchObject({
+    rule: "DPP-05",
+    message: validateGs1DigitalLink(uri).errors[0],
+  });
+});
+
+it("friction telemetry preserves the first failed passport check", async () => {
+  const row = { ...r, gtin: "04260731420015" };
+  const failed = verify(row).checks.find((check) => check.status === "fail")!;
+  expect(await captureFriction("/api/verify", row)).toMatchObject({
+    rule: "DPP-02",
+    message: failed.message,
+  });
+});
+
+it("friction telemetry uses the supplier check or missing-fields error", async () => {
+  const { token } = await (await post("/api/invite", { row: r })).json<Row>();
+  const route = "/api/v1/supplier/" + token;
+  const row = { ...r, recycledLithiumPct: 101 };
+  const failed = verify(row).checks.find((check) => check.status === "fail")!;
+  expect(await captureFriction(route, row)).toMatchObject({
+    rule: "supplier",
+    message: failed.message,
+  });
+  expect(await captureFriction(route, {})).toMatchObject({
+    rule: "supplier",
+    message: "Complete all supplier fields and resolve failed checks.",
+  });
+});
+
 const mutations: Row[] = [
   { gtin: "１２３４５６７８" },
   { gtin: "04260731420015" },
