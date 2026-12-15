@@ -1,4 +1,4 @@
-export const OPS_INGEST_URL = "https://ops.preps.in/v1/ingest";
+export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
 export const OPS_APP = "cleardpp";
 export const SENTRY_DSN =
   "https://cfa8fc9e15b7b45bdfafe7f8ad92f62c@o4511750465650688.ingest.de.sentry.io/4512598227812432";
@@ -126,7 +126,7 @@ async function reportSentryEvent(
     timestamp: nowIso,
     platform: "javascript",
     environment: "production",
-    server_name: "dpp.preps.in",
+    server_name: "dpp.pistacks.com",
     transaction: event.route,
     sdk: { name: "cleardpp.workers.envelope", version: "1.0.0" },
     ...(request

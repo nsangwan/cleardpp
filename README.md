@@ -1,6 +1,6 @@
 # ClearDPP — EU Battery Passport Edition
 
-[Workbench](https://dpp.preps.in) · [Berlin sample](https://dpp.preps.in/01/04260731420010/21/EBIKE-2027-001) · [Developer docs](https://dpp.preps.in/docs)
+[Workbench](https://dpp.pistacks.com) · [Berlin sample](https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001) · [Developer docs](https://dpp.pistacks.com/docs)
 
 Run with Node 22.15.0 and npm. Use `npm ci`, `npm run types`, `npm run typecheck`, `npm test`, then `npm run dev` on port 5101. Use `npx wrangler deploy` to publish the Worker. The AI binding accesses Cloudflare even in local development. Tests use the deterministic extractor only.
 
@@ -16,4 +16,4 @@ Pro can use a Worker secret named PRO_KEY or Polar validation via POLAR_ORGANIZA
 
 [Article 77 and Annex XIII](https://eur-lex.europa.eu/eli/reg/2023/1542/oj/eng) define the statutory scope and data requirements. The 26 checks are application rules. The JSON-LD vocabulary and [Registry](https://eur-lex.europa.eu/eli/reg_impl/2026/1778/oj/eng) envelope are implementation profiles for review. There is no automatic EU filing. Check the applicable EU interface, material-specific exemptions and label readability before use. The checker accepts both batch-first and serial-first paths. ClearDPP publishes the requested serial-first route.
 
-For MCP use Streamable HTTP at https://dpp.preps.in/mcp. The compile tool publishes data. The scope and URL tools are read-only.
+For MCP use Streamable HTTP at https://dpp.pistacks.com/mcp. The compile tool publishes data. The scope and URL tools are read-only.

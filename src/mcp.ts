@@ -50,7 +50,7 @@ export const tools = [
   },
 }));
 export const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
-export const serverInfo = { name: "cleardpp", version: "1.0.0" };
+export const serverInfo = { name: "cleardpp", version: "1.0.1" };
 export async function mcp(
   body: Row,
   call: (i: number, args: Row) => Promise<Response>,

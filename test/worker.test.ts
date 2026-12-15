@@ -3,6 +3,8 @@ import {
   createExecutionContext,
   waitOnExecutionContext,
 } from "cloudflare:test";
+import registry from "../server.json";
+import { qr } from "../src/qr";
 import worker from "../src/index";
 import { exports, env } from "cloudflare:workers";
 import { samples, supplierFields, type Row } from "../src/samples";
@@ -37,12 +39,77 @@ const post = (p: string, data: any, ip = "192.0.2.1") =>
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
     body: JSON.stringify(data),
   });
+
+const origin = "https://dpp.pistacks.com";
+const legacy = "https://dpp.preps.in";
+
+it.each(["GET", "HEAD"])(
+  "redirects legacy %s requests permanently",
+  async (method) => {
+    for (const suffix of [
+      path + "?format=jsonld&x=a%2Fb&x=2",
+      "/mcp",
+      "/app.js",
+    ]) {
+      const response = await exports.default.fetch(legacy + suffix, {
+        method,
+        redirect: "manual",
+      });
+      expect(response.status).toBe(301);
+      expect(response.headers.get("location")).toBe(origin + suffix);
+    }
+  },
+);
+
+it.each([legacy, origin])("accepts API and MCP POSTs on %s", async (host) => {
+  const send = (route: string, data: Row) =>
+    exports.default.fetch(host + route, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+  const api = await send("/api/check-url", { uri: link(r) });
+  expect(await api.json()).toMatchObject({ valid: true });
+  const mcp = await send("/mcp", { jsonrpc: "2.0", id: 1, method: "ping" });
+  expect(await mcp.json()).toMatchObject({ id: 1, result: {} });
+});
+
+it("publishes matching MCP registry and discovery metadata", async () => {
+  expect(registry.version).toBe("1.0.1");
+  expect(registry.description.length).toBeLessThanOrEqual(100);
+  expect(registry.websiteUrl).toBe(origin);
+  expect(registry.remotes[0].url).toBe(origin + "/mcp");
+  expect(await (await get("/.well-known/mcp.json")).json()).toMatchObject({
+    version: registry.version,
+    url: registry.remotes[0].url,
+  });
+});
+
+it("encodes the canonical GS1 resolver in the sample QR", () => {
+  const uri = origin + "/01/04260731420010/21/EBIKE-2027-001";
+  const result = compile(r);
+  expect(result.gs1DigitalLink).toBe(uri);
+  expect(result.qrSvg).toBe(qr(uri));
+});
+
+it("serves canonical pages and assets on the new host", async () => {
+  const html = await (await exports.default.fetch(origin + "/")).text();
+  expect(html).toContain('rel="canonical" href="https://dpp.pistacks.com/"');
+  expect(html).toContain('href="https://pistacks.com"');
+  expect(html).toContain('src="https://ops.pistacks.com/beacon.js"');
+  expect((await exports.default.fetch(origin + "/app.js")).status).toBe(200);
+});
+
 async function captureFriction(route: string, data: Row) {
   const events: Row[] = [];
   const mock = vi
     .spyOn(globalThis, "fetch")
     .mockImplementation(async (url, init) => {
-      if (url === "https://ops.preps.in/v1/ingest" && init?.method === "POST")
+      if (
+        url === "https://ops.pistacks.com/v1/ingest" &&
+        init?.method === "POST"
+      )
         events.push(JSON.parse(String(init.body)));
       return new Response(null, { status: 204 });
     });
@@ -406,7 +473,7 @@ it.each([
   expect((await get(new URL(link(samples[index])).pathname)).status).toBe(200);
   for (const file of ["/llms.txt", "/sitemap.xml"])
     expect(await (await get(file)).text()).toContain(
-      "https://dpp.preps.in" + route,
+      "https://dpp.pistacks.com" + route,
     );
 });
 
@@ -419,7 +486,7 @@ it("offers Pro in the verification card with checkout or pricing fallback", () =
   expect(card).toContain("/01/:gtin/21/:serial");
   expect(card).toContain("50 packs per request");
   expect(card).toContain("100 Workers AI");
-  expect(card).toContain("https://dpp.preps.in/mcp");
+  expect(card).toContain("https://dpp.pistacks.com/mcp");
   expect(card).toContain(
     'data-upgrade-cta="post-verify-result" href="/pricing"',
   );
@@ -445,8 +512,8 @@ it.each([r, samples[2]])(
     );
     expect(result.structuredContent.proUpgrade).toMatchObject({
       plan: "ClearDPP Pro ($99/mo)",
-      mcpEndpoint: "https://dpp.preps.in/mcp",
-      checkoutUrl: env.POLAR_CHECKOUT_URL || "https://dpp.preps.in/pricing",
+      mcpEndpoint: "https://dpp.pistacks.com/mcp",
+      checkoutUrl: env.POLAR_CHECKOUT_URL || "https://dpp.pistacks.com/pricing",
       deliverables: expect.arrayContaining([
         expect.stringContaining("Bearer-authenticated"),
       ]),
@@ -532,7 +599,7 @@ it.each([
   ).toBe(200);
   for (const file of ["/llms.txt", "/sitemap.xml"])
     expect(await (await get(file)).text()).toContain(
-      "https://dpp.preps.in" + route,
+      "https://dpp.pistacks.com" + route,
     );
   const html = page(route, "https://checkout.example/pay", true);
   expect(html).toContain("ClearDPP Pro ($99/mo)");
@@ -540,7 +607,7 @@ it.each([
     expect(html).toContain(
       'data-ops-upgrade="b2b-oem-api" href="https://checkout.example/pay"',
     );
-    expect(html).toContain("mailto:hello@preps.in");
+    expect(html).toContain("mailto:hello@pistacks.com");
   } else {
     expect(html.match(/data-preset="(\d)"/)?.[1]).toBe(String(index));
     expect(html).toContain('value="' + index + '" selected');

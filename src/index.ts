@@ -59,6 +59,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     path = u.pathname,
     q = u.searchParams,
     post = req.method === "POST";
+  if (
+    u.hostname === "dpp.preps.in" &&
+    (req.method === "GET" || req.method === "HEAD")
+  )
+    return Response.redirect(base + path + u.search, 301);
   const db = env.DPP_DO.getByName("public-registry") as unknown as {
     [K in "read" | "publish" | "invite" | "supplier" | "reserve"]: (
       ...args: Parameters<import("./workspace").DppWorkspaceDO[K]>
@@ -152,7 +157,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       ? json(result.body, result.status)
       : html(page("/supplier", "", false));
   }
-  if (!post) return fail("Not found", 404);
+  if (!post) {
+    const asset = await env.ASSETS.fetch(req);
+    return asset.status === 404 ? fail("Not found", 404) : asset;
+  }
   if (req.headers.has("Origin") && req.headers.get("Origin") !== u.origin)
     return fail("Origin denied", 403);
   const batch = path === "/api/v1/batch-verify";

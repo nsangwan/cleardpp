@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { samples, supplierFields, type Row } from "./samples";
 import { qr } from "./qr";
-export const base = "https://dpp.preps.in";
+export const base = "https://dpp.pistacks.com";
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export const pick = (r: Row, keys: string[]) =>
   Object.fromEntries(

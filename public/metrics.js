@@ -3,12 +3,11 @@
 if (navigator.sendBeacon) {
   const send = navigator.sendBeacon.bind(navigator);
   navigator.sendBeacon = (url, body) => {
-    if (
-      url === "https://ops.preps.in/v1/beacon" &&
-      location.hostname !== "dpp.preps.in"
-    )
-      return true;
-    if (url !== "https://ops.preps.in/v1/beacon") return send(url, body);
+    // The shared script can still target the old collector during rollout.
+    const endpoint = "https://ops.pistacks.com/v1/beacon";
+    if (url !== endpoint && url !== "https://ops.preps.in/v1/beacon")
+      return send(url, body);
+    if (location.hostname !== "dpp.pistacks.com") return true;
     // beacon.js also reports pricing/Polar clicks with the raw checkout URL.
     // app.js sends a single string beacon with the CTA name instead.
     if (body instanceof Blob && body.type === "application/json") {
@@ -21,7 +20,7 @@ if (navigator.sendBeacon) {
     } else post(body);
     return true;
     function post(body) {
-      fetch(url, {
+      fetch(endpoint, {
         method: "POST",
         body,
         credentials: "omit",

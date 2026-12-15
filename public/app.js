@@ -1,8 +1,8 @@
 const $ = (s) => document.querySelector(s);
 function track(stage, cta) {
-  if (location.hostname === "dpp.preps.in" && !$("#supplier"))
+  if (location.hostname === "dpp.pistacks.com" && !$("#supplier"))
     navigator.sendBeacon?.(
-      "https://ops.preps.in/v1/beacon",
+      "https://ops.pistacks.com/v1/beacon",
       JSON.stringify({
         app: "cleardpp",
         kind: "funnel",

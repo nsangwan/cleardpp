@@ -154,7 +154,7 @@ export function verify(r: Row) {
       safe(r.serial) &&
       (!r.batch || safe(r.batch)),
     "gs1DigitalLink",
-    "Match the dpp.preps.in resolver, GTIN-14, serial and lot.",
+    "Match the dpp.pistacks.com resolver, GTIN-14, serial and lot.",
   );
   rule(
     eori &&
