@@ -1,0 +1,74 @@
+import { parse } from "csv-parse/sync";
+import { fieldValue } from "./extract";
+import { proUpgrade } from "./pro";
+import { verify } from "./verifier";
+import type { Row } from "./samples";
+
+export function batchVerify(raw: string, csv: boolean, checkout: string) {
+  const upgrade = proUpgrade(checkout);
+  let rows: Row[];
+  try {
+    rows = csv
+      ? parse(raw, {
+          bom: true,
+          trim: true,
+          skip_empty_lines: true,
+          to: 26,
+          columns(headers: string[]) {
+            if (
+              headers.includes("") ||
+              new Set(headers).size !== headers.length
+            )
+              throw Error();
+            return headers;
+          },
+          cast(value, context) {
+            return context.header
+              ? value
+              : fieldValue(String(context.column), value);
+          },
+        })
+      : JSON.parse(raw);
+  } catch {
+    return {
+      error: csv
+        ? "Check CSV headers, quotes and column counts."
+        : "Invalid JSON array.",
+      upgrade,
+    };
+  }
+  if (
+    !Array.isArray(rows) ||
+    !rows.length ||
+    rows.length > 25 ||
+    rows.some(
+      (row) =>
+        !row ||
+        typeof row !== "object" ||
+        Array.isArray(row) ||
+        Object.entries(row).some(
+          ([key, value]) =>
+            value !== null &&
+            typeof value === "object" &&
+            !["tiers", "registry", "@context"].includes(key),
+        ),
+    )
+  )
+    return {
+      error: "Supply 1–25 flat battery records as CSV or a JSON array.",
+      upgrade,
+    };
+
+  const results = rows.map((row, i) => ({
+    rowNumber: i + 1,
+    serial: row.serial ?? "",
+    ...verify(row),
+  }));
+  const passed = results.filter((result) => result.valid).length;
+  const failed = results.length - passed;
+  return {
+    summary: { total: results.length, passed, failed },
+    results,
+    ...(failed || rows.length > 3 ? { upgrade } : {}),
+  };
+}

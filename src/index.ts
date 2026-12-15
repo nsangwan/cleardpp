@@ -1,3 +1,4 @@
+import { batchVerify } from "./batch";
 import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
@@ -154,12 +155,23 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (!post) return fail("Not found", 404);
   if (req.headers.has("Origin") && req.headers.get("Origin") !== u.origin)
     return fail("Origin denied", 403);
-  if (!req.headers.get("content-type")?.includes("application/json"))
-    return fail("Send JSON", 415);
+  const batch = path === "/api/v1/batch-verify";
+  const type = req.headers
+    .get("content-type")
+    ?.split(";")[0]
+    .trim()
+    .toLowerCase();
+  const csv = batch && (type === "text/csv" || type === "application/csv");
+  if (!csv && type !== "application/json")
+    return fail(batch ? "Send application/json or text/csv" : "Send JSON", 415);
   if (Number(req.headers.get("content-length")) > 500000)
     return fail("Input too large", 413);
   const raw = await req.text();
   if (raw.length > 500000) return fail("Input too large", 413);
+  if (batch) {
+    const result = batchVerify(raw, csv, env.POLAR_CHECKOUT_URL);
+    return json(result, "error" in result ? 400 : 200);
+  }
   let body: Row;
   try {
     body = JSON.parse(raw);

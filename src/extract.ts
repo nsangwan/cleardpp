@@ -23,14 +23,17 @@ export function extract(raw: string): Row[] {
       const row: Row = {};
       for (const [k, v] of Object.entries(o ?? {})) {
         if (!Object.hasOwn(samples[0], k)) continue;
-        row[k] =
-          typeof v === "string" && typeof samples[0][k] === "number" && v.trim()
-            ? Number(v)
-            : k === "ceMarked" && typeof v === "string"
-              ? v === "true"
-              : v;
+        row[k] = fieldValue(k, v);
       }
       return row;
     })
     .filter((r) => Object.keys(r).length);
+}
+
+export function fieldValue(k: string, v: unknown) {
+  return typeof v === "string" && typeof samples[0][k] === "number" && v.trim()
+    ? Number(v)
+    : k === "ceMarked" && typeof v === "string"
+      ? v === "true"
+      : v;
 }

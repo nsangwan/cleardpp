@@ -449,6 +449,7 @@ footer p {
 .presets [data-preset="2"] span {
   color: #9c3819;
 }
+#batch-offer,
 #pro-result {
   padding: 18px;
   background: #f5f7ef;
@@ -469,4 +470,20 @@ footer p {
     padding: 10px;
     font-size: 14px;
   }
+}
+.modes {
+  display: flex;
+  gap: 6px;
+  margin: 16px 0;
+}
+.modes [aria-pressed="false"] {
+  background: white;
+  border-color: #c9cec5;
+}
+#batch-results,
+code {
+  overflow-wrap: anywhere;
+}
+[hidden] {
+  display: none !important;
 }

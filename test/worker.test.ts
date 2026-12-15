@@ -453,3 +453,97 @@ it.each([r, samples[2]])(
     });
   },
 );
+
+const batchPath = "/api/v1/batch-verify";
+const postCsv = (body: string) =>
+  exports.default.fetch("https://unit.test" + batchPath, {
+    method: "POST",
+    headers: { "Content-Type": "text/csv; charset=utf-8" },
+    body,
+  });
+it("reports all 26 checks in order even after failures", async () => {
+  const rows = [samples[2], r, {}, samples[1]];
+  const report = await (await post(batchPath, rows)).json<Row>();
+  expect(report.summary).toEqual({ total: 4, passed: 2, failed: 2 });
+  expect(report.upgrade.plan).toBe("ClearDPP Pro ($99/mo)");
+  rows.forEach((row, i) => {
+    expect(report.results[i]).toMatchObject({
+      rowNumber: i + 1,
+      ...verify(row),
+    });
+    expect(report.results[i].checks).toHaveLength(26);
+  });
+});
+it("offers batch upgrades on errors or over three rows", async () => {
+  for (const n of [1, 3, 4, 25]) {
+    const report = await (await post(batchPath, Array(n).fill(r))).json<Row>();
+    expect(report.summary).toEqual({ total: n, passed: n, failed: 0 });
+    expect(Boolean(report.upgrade)).toBe(n > 3);
+  }
+  const invalid = await (
+    await post(batchPath, [{ ...r, registry: {} }])
+  ).json<Row>();
+  expect(invalid.summary.failed).toBe(1);
+  expect(invalid.upgrade.checkoutUrl).toBeTruthy();
+});
+it("preserves CSV GTIN zeros, quoted commas, booleans and row numbers", async () => {
+  const row = { ...r, manufacturerName: "OEM, GmbH" };
+  const data = Object.values(row)
+    .map((v) => '"' + v + '"')
+    .join(",");
+  const report = await (
+    await postCsv(
+      "\uFEFF" +
+        Object.keys(row).join(",") +
+        "\r\n" +
+        data +
+        "\r\n" +
+        data.replace(r.gtin, "123"),
+    )
+  ).json<Row>();
+  expect(report.summary).toEqual({ total: 2, passed: 1, failed: 1 });
+  expect(report.results[0].gs1DigitalLink).toBe(link(r));
+  expect(report.results[1].checks).toHaveLength(26);
+  expect(report.results[1].rowNumber).toBe(2);
+});
+it("rejects malformed, empty and oversized batches without truncation", async () => {
+  for (const data of [[], [null], r, Array(26).fill(r)])
+    expect((await post(batchPath, data)).status).toBe(400);
+  for (const csv of [
+    "gtin,serial",
+    "gtin,gtin\n1,2",
+    "gtin,serial\n1",
+    "gtin,serial\n" + "1,2\n".repeat(26),
+  ])
+    expect((await postCsv(csv)).status).toBe(400);
+});
+it.each([
+  ["/industrial-battery-passport-2kwh", 1],
+  ["/gs1-digital-link-battery-qr-generator", 0],
+  ["/eu-battery-regulation-2023-1542-checker", 3],
+  ["/b2b-oem-api", -1],
+] as const)("discovers and serves %s", async (route, index) => {
+  expect(
+    (
+      await exports.default.fetch("https://unit.test" + route, {
+        method: "HEAD",
+      })
+    ).status,
+  ).toBe(200);
+  for (const file of ["/llms.txt", "/sitemap.xml"])
+    expect(await (await get(file)).text()).toContain(
+      "https://dpp.preps.in" + route,
+    );
+  const html = page(route, "https://checkout.example/pay", true);
+  expect(html).toContain("ClearDPP Pro ($99/mo)");
+  if (index === -1) {
+    expect(html).toContain(
+      'data-ops-upgrade="b2b-oem-api" href="https://checkout.example/pay"',
+    );
+    expect(html).toContain("mailto:hello@preps.in");
+  } else {
+    expect(html.match(/data-preset="(\d)"/)?.[1]).toBe(String(index));
+    expect(html).toContain('value="' + index + '" selected');
+    expect(html).toContain("Batch CSV");
+  }
+});

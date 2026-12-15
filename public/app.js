@@ -15,18 +15,19 @@ function track(stage, cta) {
 document.querySelectorAll(".upgrade").forEach((a) => {
   a.onclick = (event) => {
     event.stopPropagation();
-    track("upgrade_click", a.dataset.upgradeCta);
+    track("upgrade_click", a.dataset.upgradeCta || a.dataset.opsUpgrade);
   };
 });
 async function api(path, body, key = sessionStorage.getItem("pro")) {
   const response = await fetch(path, {
     method: body ? "POST" : "GET",
     headers: {
-      "Content-Type": "application/json",
+      "Content-Type":
+        typeof body === "string" ? "text/csv" : "application/json",
       "X-ClearDPP-UI": "1",
       ...(key ? { Authorization: "Bearer " + key } : {}),
     },
-    body: JSON.stringify(body),
+    body: typeof body === "string" ? body : JSON.stringify(body),
   });
   const result = await response.json();
   if (!response.ok)
@@ -87,6 +88,103 @@ function download(name, data, format = "application/json") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+if ($("#batch")) {
+  const modes = document.querySelectorAll(".modes button"),
+    input = $("#batch-input"),
+    file = $("#batch-file"),
+    summary = $("#batch-summary"),
+    results = $("#batch-results"),
+    offer = $("#batch-offer");
+  for (const button of modes)
+    button.onclick = () => {
+      for (const mode of modes) {
+        mode.setAttribute("aria-pressed", String(mode === button));
+        document.getElementById(mode.getAttribute("aria-controls")).hidden =
+          mode !== button;
+      }
+    };
+  let revision = 0;
+  function reset() {
+    revision++;
+    results.replaceChildren();
+    summary.textContent = "";
+    offer.hidden = true;
+  }
+  input.oninput = () => {
+    file.value = "";
+    reset();
+  };
+  file.onchange = async () => {
+    const selected = file.files[0];
+    if (!selected) return;
+    reset();
+    input.value = "";
+    const current = revision;
+    try {
+      if (selected.size > 500000) throw Error("Input too large");
+      const text = await selected.text();
+      if (current === revision) input.value = text;
+    } catch (e) {
+      if (current === revision) summary.textContent = e.message;
+    }
+  };
+  action(
+    $("#batch-run"),
+    async () => {
+      reset();
+      const current = revision,
+        raw = input.value.trim();
+      if (!raw) throw Error("Choose a file or paste battery rows first.");
+      summary.textContent = "Checking…";
+      try {
+        const data = await api(
+          "/api/v1/batch-verify",
+          raw.startsWith("[") ? JSON.parse(raw) : raw,
+        );
+        if (current !== revision) return;
+        const { total, passed, failed } = data.summary;
+        summary.textContent =
+          total +
+          (total === 1 ? " row · " : " rows · ") +
+          passed +
+          " passed · " +
+          failed +
+          " failed";
+        offer.hidden = !data.upgrade;
+        for (const row of data.results) {
+          const details = add(results, "details", "");
+          add(
+            details,
+            "summary",
+            "Row " +
+              row.rowNumber +
+              " · " +
+              (row.serial || "No serial") +
+              (row.valid ? " · PASS" : " · FAIL"),
+            row.valid ? "pass" : "fail",
+          );
+          for (const c of row.checks)
+            add(
+              details,
+              "div",
+              c.id +
+                " · " +
+                c.field +
+                " · " +
+                (c.status === "pass" ? "✓" : c.message),
+              "check " + c.status,
+            );
+        }
+        track("real_run");
+      } catch (e) {
+        if (current !== revision) return;
+        offer.hidden = false;
+        throw e;
+      }
+    },
+    summary,
+  );
+}
 if ($("#data")) {
   const form = $("#data"),
     samples = JSON.parse($("#samples").textContent),
@@ -113,6 +211,7 @@ if ($("#data")) {
     const rev = ++revision;
     clearTimeout(timer);
     btn.disabled = true;
+    if ($("#svg")) $("#svg").disabled = true;
     out.replaceChildren();
     err.replaceChildren();
     $("#demo").hidden = true;
@@ -127,14 +226,17 @@ if ($("#data")) {
             track(stage);
             runTracked = true;
           }
-          $("#pro-result").hidden = !stage;
+          $("#pro-result").hidden =
+            !stage && !$("#pro-result").hasAttribute("data-diagnostic");
           const count = r.checks.filter((x) => x.status === "pass").length;
           $("#score").textContent = count + " / 26 passed";
           $("#score").className = r.valid ? "" : "fail";
           $("#uri").textContent = r.gs1DigitalLink;
           $("#scope").textContent = r.scope.mandatory
             ? "Article 77 · Mandatory from 18 Feb 2027"
-            : "Outside mandatory scope or incomplete";
+            : row.batteryCategory === "INDUSTRIAL" && row.ratedEnergyKwh > 0
+              ? "Article 77 · Industrial packs at or below 2 kWh are outside scope"
+              : "Outside mandatory scope or incomplete";
 
           if (stage === "sample_run" && !r.valid)
             add(
@@ -162,6 +264,11 @@ if ($("#data")) {
             samples.some((s) => JSON.stringify(s) === JSON.stringify(row));
           $("#demo").hidden = !demo;
           $("#demo").href = new URL(r.gs1DigitalLink, location.href).pathname;
+          if ($("#svg")) {
+            $("#svg").disabled = !r.qrSvg;
+            $("#svg").onclick = () =>
+              download(row.serial + ".svg", r.qrSvg, "image/svg+xml");
+          }
           btn.disabled = !r.valid;
           btn.textContent =
             rows.length > 1
@@ -331,6 +438,8 @@ if ($("#check")) {
     if (!input) return;
     try {
       const obj = input.startsWith("{") ? JSON.parse(input) : null;
+      if ($("#input").defaultValue && !obj)
+        throw Error("Paste a JSON-LD battery passport object.");
       const r = await api("/api/check-url", { uri: obj ? obj["@id"] : input });
       if (v !== version) return;
       const errors = [...r.errors];
@@ -381,7 +490,7 @@ if ($("#check")) {
   };
   $("#example").onclick = () => {
     clearTimeout(timer);
-    $("#input").value = $("#input").placeholder;
+    $("#input").value = $("#input").defaultValue || $("#input").placeholder;
     track("sample_run");
     check();
   };

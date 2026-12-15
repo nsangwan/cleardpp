@@ -1,15 +1,47 @@
 import { proUpgrade } from "./pro";
-import { base, compile, link } from "./compiler";
+import { base, compile, documents, link } from "./compiler";
 import { samples, supplierFields, type Row } from "./samples";
 import { verify } from "./verifier";
+const industrial = "/industrial-battery-passport-2kwh";
+const generator = "/gs1-digital-link-battery-qr-generator";
+const regulation = "/eu-battery-regulation-2023-1542-checker";
+const oem = "/b2b-oem-api";
+const diagnostics: Record<
+  string,
+  { intro: string; preset: string; benefit: string }
+> = {
+  [industrial]: {
+    intro:
+      "Check a BESS rack or industrial forklift battery against Article 77. Edit rated energy under Electrical properties to compare exactly 2 kWh with a pack above the threshold.",
+    preset: "5.12 kWh BESS rack",
+    benefit:
+      "Publish a shipment of verified BESS or forklift packs from one CSV, with a hosted passport for each serial.",
+  },
+  [generator]: {
+    intro:
+      "Enter a GTIN and serial to check the GS1 Mod-10 digit and generate an ISO/IEC 18975 Digital Link at /01/:gtin/21/:serial. Download a scannable SVG QR before publishing.",
+    preset: "GS1 serial QR",
+    benefit:
+      "Keep printed labels connected to hosted GS1 resolvers and generate QR codes in bulk.",
+  },
+  [regulation]: {
+    intro:
+      "Run the full 26-rule checklist for Article 77 and EU DPP Registry readiness under Implementing Regulation (EU) 2026/1778. Validate public JSON-LD separately below. Registry exports are drafts for review.",
+    preset: "EV registry checklist",
+    benefit:
+      "Compile tiered JSON-LD and draft registry records for up to 50 verified packs at a time.",
+  },
+};
 export const routes: Record<string, string> = {
   "/": "EU Battery Passport Compiler, 26-Rule Verifier & GS1 QR Generator",
   "/eu-battery-passport-qr-checker":
     "Free GS1 Digital Link QR & JSON-LD Compliance Checker",
   "/ebike-lmt-battery-passport-2027":
     "2027 E-Bike & LMT Battery Passport Generator",
-  "/industrial-battery-passport-2kwh":
-    "Industrial & ESS Battery Passport Compiler • Over 2 kWh",
+  [industrial]: "Industrial Battery Passport Verifier · Over 2 kWh",
+  [generator]: "GS1 Digital Link Battery QR Generator",
+  [regulation]: "EU Battery Regulation 2023/1542 Checker",
+  [oem]: "White-label battery passport API for OEMs and importers",
   "/gs1-digital-link-dpp-validator":
     "GS1 Digital Link URI, GTIN Mod-10 & JSON-LD Validator",
   "/ev-battery-passport-validator": "EV Traction Battery Passport Validator",
@@ -29,7 +61,7 @@ const esc = (x: unknown) =>
 function shell(path: string, title: string, body: string, privatePage = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} | ClearDPP</title><meta name="description" content="${esc(title)}. Check battery data against 26 technical rules, generate a GS1 QR and export tiered JSON-LD for 18 February 2027."><link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css">${privatePage ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${base + path}"><script src="/metrics.js"></script><script defer src="https://ops.preps.in/beacon.js" data-app="cleardpp"></script>`}<script defer src="/app.js"></script></head><body>
 <header><nav><a class="brand" href="/"><img src="/logo.png" width="33" height="33" alt="">ClearDPP</a><a href="/#workbench">Compiler</a><a href="/eu-battery-passport-qr-checker">QR checker</a><a href="/docs">Docs</a><a href="/pricing" class="upgrade">Pricing ↗</a></nav></header>
-<main>${body}</main><footer><div><strong>ClearDPP</strong> · EU Battery Passport Edition</div><a href="/ebike-lmt-battery-passport-2027">E-bikes & LMT</a><a href="/industrial-battery-passport-2kwh">Industrial & ESS</a><a href="/gs1-digital-link-dpp-validator">GS1 validator</a><a href="/ev-battery-passport-validator">EV batteries</a><a href="/battery-carbon-footprint-dpp-checker">Carbon footprint</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><p>Technical checks only. Verify declarations, applicable dates and customs requirements independently. This is not legal advice or EU certification.</p></footer></body></html>`;
+<main>${body}</main><footer><div><strong>ClearDPP</strong> · EU Battery Passport Edition</div><a href="/ebike-lmt-battery-passport-2027">E-bikes & LMT</a><a href="/industrial-battery-passport-2kwh">Industrial & ESS</a><a href="/gs1-digital-link-dpp-validator">GS1 validator</a><a href="/ev-battery-passport-validator">EV batteries</a><a href="/battery-carbon-footprint-dpp-checker">Carbon footprint</a><a href="${generator}">Battery QR generator</a><a href="${regulation}">Regulation checker</a><a href="${oem}">OEM API</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><p>Technical checks only. Verify declarations, applicable dates and customs requirements independently. This is not legal advice or EU certification.</p></footer></body></html>`;
 }
 const labels: Row = {
   gtin: "GTIN",
@@ -61,32 +93,46 @@ const presets = [
   "Failing DPP-05 record",
   "EV 60 kWh pack",
 ];
-function bench(index: number, checkout: string, carbon: boolean) {
+function bench(index: number, checkout: string, carbon: boolean, path: string) {
+  const diagnostic = diagnostics[path];
+  const order = presets.map((_, i) => i);
+  if (diagnostic) order.unshift(...order.splice(index, 1));
   const offer = proUpgrade(checkout);
   const r = samples[index],
     keys = Object.keys(r),
     starts = [0, 5, 11, 22, 28, 32, 39, 42];
   return `<section id="workbench"><div class="bar"><h2>Passport workbench</h2><a href="/template.csv" download>↓ CSV template</a></div>
-<div class="presets" role="group" aria-label="Load and verify a sample">${presets.map((name, i) => `<button type="button" data-preset="${i}" aria-controls="data verification">${i === 2 ? "Load" : "Load &amp; verify"} ${name}<span>${i === 2 ? "See remediation →" : "26/26 PASS →"}</span></button>`).join("")}</div>
+<div class="modes" role="group" aria-label="Verification mode"><button aria-controls="single" aria-pressed="true">Single pack</button><button aria-controls="batch" aria-pressed="false">Batch CSV</button></div>
+<article id="batch" hidden>
+<h3>Check up to 25 packs</h3>
+<p>Paste CSV with the template header or a JSON array. Verification checks all 26 rules per row without publishing.</p>
+<label>Choose a CSV or JSON file<input type="file" id="batch-file" accept=".csv,.json"></label>
+<textarea id="batch-input" aria-label="Batch CSV or JSON" placeholder="model,gtin,serial,…"></textarea>
+<button id="batch-run">Verify batch →</button>
+<p id="batch-summary" role="status"></p><div id="batch-results"></div>
+<aside hidden id="batch-offer"><h3>${offer.plan}</h3><p>Collect corrections with supplier links, then publish up to 50 packs per request with hosted GS1 QR links.</p><a class="btn upgrade" data-upgrade-cta="batch-verify" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro ↗</a></aside>
+</article>
+<div id="single"><div class="presets" role="group" aria-label="Load and verify a sample">${order.map((i) => `<button type="button" data-preset="${i}" aria-controls="data verification">${i === 2 ? "Load" : "Load &amp; verify"} ${i === index && diagnostic ? diagnostic.preset : presets[i]}<span>${i === 2 ? "See remediation →" : "26/26 PASS →"}</span></button>`).join("")}</div>
 <div class="grid"><article><div class="bar"><h3>Battery data</h3><button id="importBtn" class="secondary">↑ Import data</button></div>
 <div hidden id="import"><textarea id="raw" placeholder="Paste CSV, JSON, JSON-LD or key: value lines"></textarea><input type="file" id="file" accept=".csv,.json,.jsonld,.txt"><button id="parse">Import</button> <button id="ai" class="secondary">Try Workers AI</button><p id="importMsg"></p></div>
 <select id="sample" aria-label="Load sample">${samples.map((s, i) => `<option value="${i}" ${i === index ? "selected" : ""}>${esc(s.model)}</option>`).join("")}<option value="">Start blank</option></select>
-<form id="data">${["Identification", "Manufacturer & dates", "Electrical properties", "Carbon footprint", "Recycled content", "Safety & repair", "Conformity"].map((t, i) => `<details ${(carbon ? i === 3 || i === 4 : i === 0) ? "open" : ""}><summary>${t}</summary><div class="fields">${fields(keys.slice(starts[i], starts[i + 1]), r)}</div></details>`).join("")}</form>
+<form id="data">${["Identification", "Manufacturer & dates", "Electrical properties", "Carbon footprint", "Recycled content", "Safety & repair", "Conformity"].map((t, i) => `<details ${(carbon ? i === 3 || i === 4 : i === 0 || (path === industrial && i === 2)) ? "open" : ""}><summary>${t}</summary><div class="fields">${fields(keys.slice(starts[i], starts[i + 1]), r)}</div></details>`).join("")}</form>
 <button class="secondary" id="invite">Create supplier link ↗</button><div id="invitation"></div></article>
 <article id="verification"><div class="bar"><h3>Verification</h3><strong id="score" role="status">26 / 26 passed</strong></div>
 <div class="preview"><div id="qr">${compile(r).qrSvg}</div><div><small>GS1 DIGITAL LINK</small><div id="uri">${link(r)}</div><p id="scope">Article 77 · Mandatory from 18 Feb 2027</p></div></div>
-<details><summary>View all 26 checks</summary><div id="checks"></div></details><div id="errors" role="status"></div>
+${path === generator ? '<button class="secondary" id="svg" disabled>Download SVG QR</button><p>New links resolve after publication. Test the printed label before production.</p>' : ""}
+<details ${path === regulation ? "open" : ""}><summary>View all 26 checks</summary><div id="checks"></div></details><div id="errors" role="status"></div>
 <p>Compile to publish public fields at the QR address. Save your private access tokens after publishing. Samples are already live.</p>
 <button id="compile">Compile & publish →</button><div id="output"></div><p><a id="demo" href="${link(r)}">Open live sample ↗</a></p>
-<aside hidden id="pro-result"><h3>${offer.plan}</h3><ul>${offer.deliverables.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
-<a class="btn upgrade" data-upgrade-cta="post-verify-result" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro ↗</a></aside></article></div>
+<aside hidden id="pro-result"${diagnostic ? " data-diagnostic" : ""}><h3>${offer.plan}</h3>${diagnostic ? `<p>${diagnostic.benefit}</p>` : ""}<ul>${offer.deliverables.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
+<a class="btn upgrade" data-upgrade-cta="post-verify-result" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro ↗</a></aside></article></div></div>
 <script type="application/json" id="samples">${JSON.stringify(samples)}</script></section>`;
 }
 const anchor = `<section class="note"><h2>What changes on 18 February 2027?</h2><p>Under <a href="https://eur-lex.europa.eu/eli/reg/2023/1542/oj/eng">Regulation (EU) 2023/1542, Article 77 and Annex XIII</a>, every EV and LMT battery placed on the market or put into service from this date needs a passport. That includes e-bikes and e-scooters with no kWh minimum. Industrial batteries qualify above 2 kWh. Exactly 2 kWh falls outside this threshold.</p><p>Prepare identifiers and supplier evidence before import. The <a href="https://single-market-economy.ec.europa.eu/single-market/digital-product-passport_en">European Commission timeline</a> lists 20 July 2026 as the EU DPP Registry operational date. Review filing arrangements under <a href="https://eur-lex.europa.eu/eli/reg_impl/2026/1778/oj/eng">Regulation (EU) 2026/1778</a> against the current filing interface. A successful check does not guarantee customs release.</p></section>`;
 export function page(path: string, checkout: string, polar: boolean) {
   const title = routes[path] || "Supplier submission",
     carbon = path === "/battery-carbon-footprint-dpp-checker",
-    ev = path === "/ev-battery-passport-validator",
+    ev = path === "/ev-battery-passport-validator" || path === regulation,
     index = ev ? 3 : carbon || path.includes("industrial") ? 1 : 0;
   const intro = ev
     ? "Check EV traction pack data for Annex XIII, including capacity, voltage and rated energy."
@@ -105,10 +151,19 @@ export function page(path: string, checkout: string, polar: boolean) {
       `<article class="narrow"><h2>Cell supplier declaration</h2><p>Provide all fields. A successful submission locks this link.</p><form id="supplier"><div class="fields">${fields(supplierFields, {})}</div><button>Submit once</button></form><p id="message"></p></article>`,
       true,
     );
-  if (path === "/pricing")
+  if (path === oem)
+    body = `<p>Issue one passport per serial number for EU e-bike OEMs, battery pack assemblers and BESS importers preparing for 18 February 2027.</p>
+<div class="grid"><article><small>SELF-SERVE</small><h2>${proUpgrade().plan}</h2><p>Publish unlimited passports on ClearDPP. Compile up to 50 packs per request with a Bearer key.</p><a class="btn upgrade" data-ops-upgrade="b2b-oem-api" href="${esc(checkout?.trim() || "/pricing")}">Start self-serve Pro ↗</a></article>
+<article><small>OEM LICENSING</small><h2>OEM Volume / White-Label Pilot</h2><p>Discuss branding, resolver requirements and rollout. Include monthly volume, battery categories and your target launch date.</p><a class="secondary" href="mailto:hello@preps.in?subject=ClearDPP%20OEM%20Pilot">Email hello@preps.in ↗</a></article></div>
+<article><h2>From cell supplier to printed label</h2><ol>
+<li>Invite cell makers via POST /api/invite. Each zero-login supplier portal at <code>/supplier/:token</code> accepts one declaration and expires after seven days.</li>
+<li>Check production data via REST API with POST /api/v1/batch-verify. Correct failures before sending serials to POST /api/compile or connecting via MCP at <code>${base}/mcp</code>.</li>
+<li>Print the returned SVG QR. Hosted resolvers at <code>/01/:gtin/21/:serial</code> serve the public passport while restricted tiers require access tokens.</li></ol>
+<a href="/docs">Read integration docs ↗</a></article>${anchor}`;
+  else if (path === "/pricing")
     body = `<div class="grid"><article><h2>Free</h2><h3>$0 / month</h3><p>2 published passports per month per network, unlimited checks, live GS1 checker, supplier links and 2 AI attempts.</p><a href="/#workbench">Start compiling →</a></article><article><h2>ClearDPP Pro</h2><h3>$99 / month</h3><p>Unlimited passports with hosted GS1 resolution, CSV and JSON bulk publishing, 100 AI extractions per month and unlimited MCP compilations.</p><a class="btn upgrade" href="${esc(checkout)}">${polar ? "Subscribe with Polar ↗" : "Request activation ↗"}</a></article></div><article><h3>${polar ? "Polar license" : "Pro access key"}</h3><input id="key" type="password" placeholder="Key for this browser tab"><button id="activate">Validate key</button><p id="message"></p></article>`;
   else if (path === "/docs")
-    body = `<article><h2>From pack data to QR</h2><p>Use the <a href="/template.csv">CSV template</a> with GTIN and CN stored as text. POST a JSON row to /api/verify for a preview or /api/compile to publish. Pro accepts up to 50 records in a rows array. Send a Pro key as a Bearer token.</p><p>Scan the <a href="${link(samples[0])}">Berlin demo</a> or request application/ld+json. Add ?tier=legitimate_interest or ?tier=authority and the corresponding Bearer token. Demos expose all tiers. SHA-256 covers the compact public response. The supplier hash covers the declared supplier fields.</p><p>ClearDPP uses a local W3C JSON-LD vocabulary inspired by DIN DKE SPEC 99100 and a GS1 Digital Link (ISO/IEC 18975) profile. Batched links use the ClearDPP serial-first route. Check qualifier order with external resolvers. The EU DPP Registry export is a draft, not an official schema or filing.</p><h2>MCP integration</h2><p>Connect via Streamable HTTP at ${base}/mcp. Call tools/list for schemas. Verification and compilation publishes the public tier and uses the same quota as the web app.</p></article>${anchor}`;
+    body = `<article><h2>From pack data to QR</h2><p>Use the <a href="/template.csv">CSV template</a> with GTIN and CN stored as text. POST 1–25 rows to /api/v1/batch-verify as text/csv with headers or an application/json array for a summary and ordered results without publication. POST a JSON row to /api/verify for a preview or /api/compile to publish. Pro accepts up to 50 records in a rows array. Send a Pro key as a Bearer token.</p><p>Scan the <a href="${link(samples[0])}">Berlin demo</a> or request application/ld+json. Add ?tier=legitimate_interest or ?tier=authority and the corresponding Bearer token. Demos expose all tiers. SHA-256 covers the compact public response. The supplier hash covers the declared supplier fields.</p><p>ClearDPP uses a local W3C JSON-LD vocabulary inspired by DIN DKE SPEC 99100 and a GS1 Digital Link (ISO/IEC 18975) profile. Batched links use the ClearDPP serial-first route. Check qualifier order with external resolvers. The EU DPP Registry export is a draft, not an official schema or filing.</p><h2>MCP integration</h2><p>Connect via Streamable HTTP at ${base}/mcp. Call tools/list for schemas. Verification and compilation publishes the public tier and uses the same quota as the web app.</p></article>${anchor}`;
   else if (path === "/privacy")
     body =
       "<article>Checks send data to Cloudflare Workers. Published records and submitted supplier data persist in Cloudflare SQLite. The public tier is accessible to anyone. Protect repair, authority and collection tokens. Supplier links expire after seven days. Free allowances use a hashed network address. Optional AI sends pasted text to Workers AI. We use Preps analytics and Sentry for usage and errors. Contact hello@preps.in for deletion.</article>";
@@ -124,8 +179,10 @@ export function page(path: string, checkout: string, polar: boolean) {
     return shell(
       path,
       title,
-      `<section class="hero"><div><small><i></i> REGULATION (EU) 2023/1542</small><h1>${path === "/" ? "EU Battery Passport<br>Compiler" : esc(title)}<span>.</span></h1><p>${intro} Verify 26 EU 2023/1542 battery passport rules, including GS1 Digital Link and GTIN Mod-10. Choose a sample for a live QR preview, then compile tiered JSON-LD for 18 Feb 2027.</p><div class="actions"><a class="btn" href="#workbench">Try a live sample ↓</a><a class="secondary" href="/eu-battery-passport-qr-checker">Check a QR link ↗</a></div></div><img src="/battery.svg" alt="Exploded view of a battery pack and its QR carrier"></section>
-<div class="deadline"><strong>18 FEB 2027</strong> <span>Passport deadline for EV, all LMT and industrial batteries over 2 kWh</span><a href="/docs">Article 77 ↗</a></div>${bench(index, checkout, carbon) + anchor}`,
+      `<section class="hero"><div><small><i></i> REGULATION (EU) 2023/1542</small><h1>${path === "/" ? "EU Battery Passport<br>Compiler" : esc(title)}<span>.</span></h1><p>${diagnostics[path]?.intro ?? `${intro} Verify 26 EU 2023/1542 battery passport rules, including GS1 Digital Link and GTIN Mod-10. Choose a sample for a live QR preview, then compile tiered JSON-LD for 18 Feb 2027.`}</p><div class="actions"><a class="btn" href="#workbench">Try a live sample ↓</a><a class="secondary" href="/eu-battery-passport-qr-checker">Check a QR link ↗</a></div></div><img src="/battery.svg" alt="Exploded view of a battery pack and its QR carrier"></section>
+<div class="deadline"><strong>18 FEB 2027</strong> <span>Passport deadline for EV, all LMT and industrial batteries over 2 kWh</span><a href="/docs">Article 77 ↗</a></div>${bench(index, checkout, carbon, path)}
+${path === regulation ? `<article><h2>Public JSON-LD validator</h2><label>Check structure and identifiers<textarea id="input">${esc(JSON.stringify(documents(samples[index]).tiers.public, null, 2))}</textarea></label><button id="check">Validate JSON-LD</button> <button class="secondary" id="example">Try EV sample</button><div id="result" role="status"></div></article>` : ""}
+${anchor}`,
     );
   return shell(path, title, `<h1 class="sub">${esc(title)}</h1>${body}`);
 }
