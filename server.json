@@ -3,12 +3,21 @@
   "name": "io.github.nsangwan/cleardpp",
   "title": "ClearDPP",
   "description": "Verify EU Battery Passports (Feb 2027), GS1 Digital Links, JSON-LD & QR codes.",
-  "version": "1.0.1",
+  "version": "1.0.2",
+  "icons": [
+    {
+      "src": "https://dpp.pistacks.com/logo.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
   "websiteUrl": "https://dpp.pistacks.com",
   "repository": {
     "url": "https://github.com/nsangwan/cleardpp",
     "source": "github",
     "id": "1495838965"
   },
-  "remotes": [{ "type": "streamable-http", "url": "https://dpp.pistacks.com/mcp" }]
+  "remotes": [
+    { "type": "streamable-http", "url": "https://dpp.pistacks.com/mcp" }
+  ]
 }

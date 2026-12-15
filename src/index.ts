@@ -1,3 +1,4 @@
+import registry from "../server.json";
 import { batchVerify } from "./batch";
 import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
 import { base, compile, documents, hash, link } from "./compiler";
@@ -117,6 +118,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     if (path === "/.well-known/mcp.json")
       return json({
         ...serverInfo,
+        icons: registry.icons,
         transport: "streamable-http",
         url: base + "/mcp",
         protocolVersions: versions,

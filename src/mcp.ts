@@ -1,3 +1,4 @@
+import registry from "../server.json";
 import { proUpgrade } from "./pro";
 import { samples, type Row } from "./samples";
 import { categories } from "./verifier";
@@ -6,6 +7,110 @@ const schema = (properties: Row, required: string[]) => ({
   properties,
   required,
 });
+const passportFieldDescriptions: Record<string, string> = {
+  model: "Battery model name or commercial designation (non-empty text).",
+  gtin: "8, 12, 13, or 14-digit GS1 GTIN string including leading zeros, passing the GS1 Mod-10 check digit.",
+  serial:
+    'Unique battery serial identifier (1–20 URL-safe characters matching ^[\\w.-]{1,20}$, excluding "." and ".."; demo serials are reserved).',
+  batch:
+    'Optional manufacturing batch or lot identifier (empty string to omit, or 1–20 URL-safe characters matching ^[\\w.-]{1,20}$ excluding "." and "..").',
+  economicOperatorEori:
+    "EU Economic Operator Registration and Identification (EORI) number: 2-letter uppercase country prefix plus 1–15 uppercase alphanumeric characters (authority tier).",
+  manufacturerName:
+    "Legal name of the battery manufacturer or economic operator (non-empty text).",
+  manufacturingCountry:
+    "Manufacturing facility country as an uppercase ISO 3166-1 alpha-2 country code.",
+  manufacturingDate:
+    "Battery manufacturing date in ISO 8601 YYYY-MM-DD format.",
+  placingOnMarketDate:
+    "Date placed on the EU market in YYYY-MM-DD format; must be on or after manufacturingDate.",
+  batteryCategory:
+    "EU Battery Regulation (EU) 2023/1542 category: EV, LMT, INDUSTRIAL, SLI, or PORTABLE.",
+  taricCode:
+    "Eight-digit EU TARIC/Combined Nomenclature (CN) customs code matching chemistry (85076000 for Li-ion, 85078000 for Na-ion, 85072080 for Pb-Acid, 85075000 for NiMH).",
+  ratedCapacityAh: "Positive rated electrical capacity in ampere-hours (Ah).",
+  nominalVoltageV: "Positive nominal battery voltage in volts (V).",
+  ratedEnergyKwh:
+    "Positive rated battery energy in kilowatt-hours (kWh); ratedCapacityAh * nominalVoltageV / 1000 must match within ±5%.",
+  massKg: "Positive total battery mass in kilograms (kg).",
+  minVoltageV:
+    "Positive minimum operating voltage in volts (V); must be > 0 and <= nominalVoltageV (legitimate_interest tier).",
+  maxVoltageV:
+    "Maximum operating voltage in volts (V); must be >= nominalVoltageV (legitimate_interest tier).",
+  cycleLifeCount:
+    "Expected full charge-discharge cycle life count (must be >= 100 cycles).",
+  calendarLifeYears:
+    "Expected calendar service life in years (must be >= 1 year).",
+  capacityFadeThresholdPct:
+    "State-of-health capacity fade threshold in percent defining end of service life (50 to 95%).",
+  chemistry:
+    "Battery cell chemistry: LFP, NMC, NCA, LCO, LMO, LTO, Na-ion, Pb-Acid, or NiMH (Ni-Cd is rejected).",
+  cellFormFactor:
+    "Physical cell form factor: cylindrical, prismatic, or pouch (legitimate_interest tier).",
+  carbonFootprintKgCo2ePerKwh:
+    "Lifecycle carbon footprint intensity in kg CO2e/kWh (must be > 0 and <= 1000; 15–250 passes without advisory warning).",
+  cfRawMaterialsPct:
+    "Raw materials acquisition lifecycle share of carbon footprint in percent (0–100%; when supplied, all four cf*Pct shares must sum to 100 ± 0.5%).",
+  cfManufacturingPct:
+    "Manufacturing lifecycle share of carbon footprint in percent (0–100%).",
+  cfDistributionPct:
+    "Distribution lifecycle share of carbon footprint in percent (0–100%).",
+  cfEndOfLifePct:
+    "End-of-life and recycling lifecycle share of carbon footprint in percent (0–100%).",
+  carbonFootprintClass:
+    "Carbon footprint performance class (A, B, C, D, or E; required for in-scope Article 77 batteries).",
+  recycledCobaltPct:
+    "Recycled cobalt share in active materials in percent (0–100%; 2031 target advisory >= 16% for NMC/NCA/LCO).",
+  recycledLithiumPct:
+    "Recycled lithium share in active materials in percent (0–100%; 2031 target advisory >= 6% for CN 85076000).",
+  recycledNickelPct:
+    "Recycled nickel share in active materials in percent (0–100%; 2031 target advisory >= 6% for NMC/NCA/NiMH).",
+  recycledLeadPct:
+    "Recycled lead share in battery lead content in percent (0–100%; 2031 target advisory >= 85% for Pb-Acid).",
+  mercuryPpm:
+    "Mercury concentration in parts per million (ppm; must be 0 to 5 ppm; legitimate_interest tier).",
+  cadmiumPpm:
+    "Cadmium concentration in parts per million (ppm; >= 0, and <= 20 ppm for LMT and PORTABLE; legitimate_interest tier).",
+  leadPpm:
+    "Lead concentration in parts per million (ppm; >= 0 ppm; legitimate_interest tier).",
+  extinguishingAgent:
+    "Recommended fire extinguishing agent or thermal runaway response guidance (non-empty text).",
+  recyclingInstructions:
+    "End-of-life separate collection, dismantling, and recycling instructions for users and waste operators.",
+  disassemblyManualUrl:
+    "Public HTTPS URL without embedded credentials pointing to the battery disassembly and repair manual (legitimate_interest tier).",
+  bmsGuidance:
+    "Battery management system (BMS) reset, isolation, and servicing guidance for repairers (legitimate_interest tier).",
+  docReference:
+    "EU Declaration of Conformity document reference identifier (non-empty text; authority tier).",
+  testReportRef:
+    "Laboratory safety, performance, or carbon footprint test report reference identifier (non-empty text; authority tier).",
+  ceMarked:
+    "Confirmation that CE marking and separate collection markings are affixed (must be true to pass).",
+};
+const toolMetadata = [
+  {
+    title: "Verify and Publish EU Battery Passport",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
+  {
+    title: "Validate GS1 Digital Link",
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  {
+    title: "Check EU Battery Passport Scope",
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+] as const;
 export const tools = [
   {
     name: "verify_and_compile_battery_passport",
@@ -15,7 +120,11 @@ export const tools = [
       Object.fromEntries(
         Object.entries(samples[0]).map(([k, v]) => [
           k,
-          { type: typeof v, examples: [v] },
+          {
+            type: typeof v,
+            description: `${passportFieldDescriptions[k]} Example: ${k === "batch" ? '"" or "LOT-2027-A"' : JSON.stringify(v)}.`,
+            examples: [v],
+          },
         ]),
       ),
       ["gtin", "serial"],
@@ -25,7 +134,19 @@ export const tools = [
     name: "validate_gs1_digital_link",
     description:
       "Validate GS1 AI syntax, GTIN check digit and etched QR length.",
-    inputSchema: schema({ uri: { type: "string" } }, ["uri"]),
+    inputSchema: schema(
+      {
+        uri: {
+          type: "string",
+          description:
+            "HTTPS GS1 Digital Link URL (max 256 chars, <= 120 recommended for laser etching) with AI 01 GTIN, AI 21 serial, and optional AI 10 batch, or a compressed Digital Link path without query strings or fragments. Example: https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001.",
+          examples: [
+            "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+          ],
+        },
+      },
+      ["uri"],
+    ),
   },
   {
     name: "check_battery_passport_scope",
@@ -33,24 +154,36 @@ export const tools = [
       "Check Article 77 scope from 18 February 2027 and map chemistry to CN.",
     inputSchema: schema(
       {
-        batteryCategory: { type: "string", enum: categories },
-        ratedEnergyKwh: { type: "number" },
-        chemistry: { type: "string" },
+        batteryCategory: {
+          type: "string",
+          enum: categories,
+          description:
+            "EU Battery Regulation (EU) 2023/1542 battery category. Mandatory Article 77 passport scope from 2027-02-18 covers EV, LMT, and INDUSTRIAL (> 2 kWh). Example: LMT.",
+          examples: ["LMT"],
+        },
+        ratedEnergyKwh: {
+          type: "number",
+          description:
+            "Positive rated battery energy capacity in kilowatt-hours (kWh). Industrial batteries strictly above 2 kWh require a passport. Example: 0.72.",
+          examples: [0.72],
+        },
+        chemistry: {
+          type: "string",
+          description:
+            "Optional cell chemistry to resolve the 8-digit EU TARIC/CN code (LFP, NMC, NCA, LCO, LMO, LTO, Na-ion, Pb-Acid, NiMH, Ni-Cd). Omit to return the full chemistry-to-CN table. Example: LFP.",
+          examples: ["LFP"],
+        },
       },
       ["batteryCategory", "ratedEnergyKwh"],
     ),
   },
 ].map((t, i) => ({
   ...t,
-  annotations: {
-    readOnlyHint: i !== 0,
-    idempotentHint: i !== 0,
-    openWorldHint: i === 0,
-    destructiveHint: false,
-  },
+  title: toolMetadata[i].title,
+  annotations: { ...toolMetadata[i] },
 }));
 export const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
-export const serverInfo = { name: "cleardpp", version: "1.0.1" };
+export const serverInfo = { name: "cleardpp", version: registry.version };
 export async function mcp(
   body: Row,
   call: (i: number, args: Row) => Promise<Response>,

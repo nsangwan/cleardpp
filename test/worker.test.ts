@@ -76,12 +76,16 @@ it.each([legacy, origin])("accepts API and MCP POSTs on %s", async (host) => {
 });
 
 it("publishes matching MCP registry and discovery metadata", async () => {
-  expect(registry.version).toBe("1.0.1");
+  expect(registry.version).toBe("1.0.2");
+  expect(registry.icons).toEqual([
+    { src: origin + "/logo.png", mimeType: "image/png", sizes: ["512x512"] },
+  ]);
   expect(registry.description.length).toBeLessThanOrEqual(100);
   expect(registry.websiteUrl).toBe(origin);
   expect(registry.remotes[0].url).toBe(origin + "/mcp");
   expect(await (await get("/.well-known/mcp.json")).json()).toMatchObject({
     version: registry.version,
+    icons: registry.icons,
     url: registry.remotes[0].url,
   });
 });
@@ -419,12 +423,30 @@ it("URL API", async () =>
 const rpc = async (method: string, params: Row = {}) =>
   (await post("/mcp", { jsonrpc: "2.0", id: 1, method, params })).json<Row>();
 it.each(versions)("MCP %s", async (protocolVersion) =>
-  expect(
-    (await rpc("initialize", { protocolVersion })).result.protocolVersion,
-  ).toBe(protocolVersion),
+  expect((await rpc("initialize", { protocolVersion })).result).toMatchObject({
+    protocolVersion,
+    serverInfo: { version: registry.version },
+  }),
 );
 it("MCP tools and ping", async () => {
-  expect((await rpc("tools/list")).result.tools).toHaveLength(3);
+  const { tools: listed } = (await rpc("tools/list")).result;
+  expect(listed).toHaveLength(3);
+  for (const tool of listed) {
+    const readOnly = tool.name !== "verify_and_compile_battery_passport";
+    expect(tool.title).toMatch(/\S/);
+    expect(tool.annotations).toEqual({
+      title: tool.title,
+      readOnlyHint: readOnly,
+      destructiveHint: false,
+      idempotentHint: readOnly,
+      openWorldHint: !readOnly,
+    });
+    const properties = tool.inputSchema.properties;
+    expect(Object.keys(properties).length).toBeGreaterThan(0);
+    for (const [key, prop] of Object.entries<Row>(properties)) {
+      expect(prop.description, `${tool.name}.${key}`).toMatch(/\S/);
+    }
+  }
   expect((await rpc("ping")).result).toEqual({});
 });
 tools.forEach((t, i) =>
