@@ -1,3 +1,4 @@
+import { proUpgrade } from "./pro";
 import { samples, type Row } from "./samples";
 import { categories } from "./verifier";
 const schema = (properties: Row, required: string[]) => ({
@@ -53,6 +54,7 @@ export const serverInfo = { name: "cleardpp", version: "1.0.0" };
 export async function mcp(
   body: Row,
   call: (i: number, args: Row) => Promise<Response>,
+  checkout?: string,
 ) {
   const { id, method, params } = body;
   const respond = (data: Row) =>
@@ -83,6 +85,7 @@ export async function mcp(
     return error(-32602, "Unknown tool or missing arguments");
   const response = await call(i, params.arguments);
   const result = await response.json<Row>();
+  result.proUpgrade = proUpgrade(checkout);
   return respond({
     result: {
       content: [{ type: "text", text: JSON.stringify(result) }],

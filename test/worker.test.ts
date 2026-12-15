@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createExecutionContext,
   waitOnExecutionContext,
@@ -15,9 +15,18 @@ import {
   confidential,
 } from "../src/compiler";
 import { verify, mod10, scope, validateGs1DigitalLink } from "../src/verifier";
-import { routes } from "../src/pages";
+import { page, routes } from "../src/pages";
 import { tools, versions } from "../src/mcp";
 import { extract } from "../src/extract";
+// Worker requests use exports.default.fetch. Block outbound network calls even
+// if a future test forgets to use a .test hostname or a telemetry spy.
+beforeEach(() => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 const r = samples[0],
   path = new URL(link(r)).pathname;
 const get = (p: string, headers: Record<string, string> = {}) =>
@@ -382,3 +391,65 @@ for (const p of [
   "/5c6092d468ae1af94bb8fb58d7d04f63.txt",
 ])
   it("discovery " + p, async () => expect((await get(p)).status).toBe(200));
+
+it.each([
+  ["/ev-battery-passport-validator", 3, "Annex XIII"],
+  ["/battery-carbon-footprint-dpp-checker", 1, "kg CO₂e/kWh"],
+] as const)("discovers and preloads %s", async (route, index, focus) => {
+  const html = await (await get(route)).text();
+  expect(html).toContain(focus);
+  expect(html).toContain(`value="${index}" selected`);
+  expect(html).toContain(link(samples[index]));
+  expect(verify(samples[index]).checks.every((c) => c.status === "pass")).toBe(
+    true,
+  );
+  expect((await get(new URL(link(samples[index])).pathname)).status).toBe(200);
+  for (const file of ["/llms.txt", "/sitemap.xml"])
+    expect(await (await get(file)).text()).toContain(
+      "https://dpp.preps.in" + route,
+    );
+});
+
+it("offers Pro in the verification card with checkout or pricing fallback", () => {
+  const html = page("/", "", false);
+  expect(html.match(/data-preset=/g)).toHaveLength(4);
+  const card = html.split('id="verification"')[1].split("</article>")[0];
+  expect(card).toContain('hidden id="pro-result"');
+  expect(card).toContain("ClearDPP Pro ($99/mo)");
+  expect(card).toContain("/01/:gtin/21/:serial");
+  expect(card).toContain("50 packs per request");
+  expect(card).toContain("100 Workers AI");
+  expect(card).toContain("https://dpp.preps.in/mcp");
+  expect(card).toContain(
+    'data-upgrade-cta="post-verify-result" href="/pricing"',
+  );
+  expect(page("/", "https://checkout.example/pay", true)).toContain(
+    'data-upgrade-cta="post-verify-result" href="https://checkout.example/pay"',
+  );
+});
+
+it.each([r, samples[2]])(
+  "preserves MCP tool results with Pro metadata",
+  async (row) => {
+    const { result } = await rpc("tools/call", {
+      name: tools[0].name,
+      arguments: row,
+    });
+    expect(result.isError).toBe(row === samples[2]);
+    if (result.isError)
+      expect(result.structuredContent.checks).toContainEqual(
+        expect.objectContaining({ id: "DPP-05", status: "fail" }),
+      );
+    expect(JSON.parse(result.content[0].text)).toEqual(
+      result.structuredContent,
+    );
+    expect(result.structuredContent.proUpgrade).toMatchObject({
+      plan: "ClearDPP Pro ($99/mo)",
+      mcpEndpoint: "https://dpp.preps.in/mcp",
+      checkoutUrl: env.POLAR_CHECKOUT_URL || "https://dpp.preps.in/pricing",
+      deliverables: expect.arrayContaining([
+        expect.stringContaining("Bearer-authenticated"),
+      ]),
+    });
+  },
+);

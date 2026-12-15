@@ -1,7 +1,7 @@
 import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
-import { samples, type Row } from "./samples";
+import { demos, samples, type Row } from "./samples";
 import { mcp, serverInfo, versions } from "./mcp";
 import { extract } from "./extract";
 import { page, passport, badge, routes } from "./pages";
@@ -120,9 +120,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     if (m || b || path === "/badge/demo.svg") {
       const [, g, s, batch] = m ||
         b || ["", samples[0].gtin, samples[0].serial];
-      const demo = samples
-        .slice(0, 2)
-        .find((r) => r.gtin === g && r.serial === s);
+      const demo = demos.find((r) => r.gtin === g && r.serial === s);
       const record = demo
         ? { row: demo, access: 2 }
         : await db.read(g + "/" + s, bearer);
@@ -227,22 +225,17 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return json({ ...reports[0], qrSvg: compile(rows[0]).qrSvg });
     const demo =
       rows.length === 1 &&
-      samples
-        .slice(0, 2)
-        .some(
-          (s) =>
-            JSON.stringify(documents(s)) === JSON.stringify(documents(rows[0])),
-        );
+      demos.some(
+        (s) =>
+          JSON.stringify(documents(s)) === JSON.stringify(documents(rows[0])),
+      );
     let tokens: Row[] = [];
     if (!demo) {
       if (
         rows.some((r) =>
-          samples
-            .slice(0, 2)
-            .some(
-              (s) =>
-                s.gtin === r.gtin.padStart(14, "0") && s.serial === r.serial,
-            ),
+          demos.some(
+            (s) => s.gtin === r.gtin.padStart(14, "0") && s.serial === r.serial,
+          ),
         )
       )
         return fail("Demo identifiers are reserved. Change the serial.", 409);
@@ -262,9 +255,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   if (path === "/mcp") {
     if (body.method === "tools/call") funnel("mcp_call");
-    return mcp(body, run);
+    return mcp(body, run, env.POLAR_CHECKOUT_URL);
   }
-  if (path === "/api/compile" || path === "/api/check-url") funnel("real_run");
+  // Browser runs are counted when verification completes.
+  if (
+    !req.headers.has("X-ClearDPP-UI") &&
+    (path === "/api/compile" || path === "/api/check-url")
+  )
+    funnel("real_run");
   if (path === "/api/check-url") return run(1, body);
   if (path === "/api/verify" || path === "/api/compile") return run(0, body);
   if (path === "/api/license")

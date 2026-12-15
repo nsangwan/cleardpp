@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-function track(stage) {
+function track(stage, cta) {
   if (location.hostname === "dpp.preps.in" && !$("#supplier"))
     navigator.sendBeacon?.(
       "https://ops.preps.in/v1/beacon",
@@ -7,18 +7,23 @@ function track(stage) {
         app: "cleardpp",
         kind: "funnel",
         stage,
+        cta,
         route: location.pathname,
       }),
     );
 }
-document
-  .querySelectorAll(".upgrade")
-  .forEach((a) => (a.onclick = () => track("upgrade_click")));
+document.querySelectorAll(".upgrade").forEach((a) => {
+  a.onclick = (event) => {
+    event.stopPropagation();
+    track("upgrade_click", a.dataset.upgradeCta);
+  };
+});
 async function api(path, body, key = sessionStorage.getItem("pro")) {
   const response = await fetch(path, {
     method: body ? "POST" : "GET",
     headers: {
       "Content-Type": "application/json",
+      "X-ClearDPP-UI": "1",
       ...(key ? { Authorization: "Bearer " + key } : {}),
     },
     body: JSON.stringify(body),
@@ -90,16 +95,21 @@ if ($("#data")) {
     btn = $("#compile");
   let rows = [],
     revision = 0,
+    runTracked = false,
     timer;
   form.onsubmit = (e) => e.preventDefault();
-  function load(row) {
+  function load(row, stage = "real_run") {
     for (const input of form.querySelectorAll("input")) {
       if (input.type === "checkbox") input.checked = row[input.name] === true;
       else input.value = row[input.name] ?? "";
     }
-    update();
+    update(stage);
   }
-  function update() {
+  function update(stage) {
+    runTracked = false;
+    $("#pro-result").hidden = true;
+    $("#score").textContent = "Checking…";
+    $("#checks").replaceChildren();
     const rev = ++revision;
     clearTimeout(timer);
     btn.disabled = true;
@@ -107,56 +117,88 @@ if ($("#data")) {
     err.replaceChildren();
     $("#demo").hidden = true;
     $("#qr").replaceChildren();
-    timer = setTimeout(async () => {
-      try {
-        const row = values(form),
-          r = await api("/api/verify", { row });
-        if (rev !== revision) return;
-        const count = r.checks.filter((x) => x.status === "pass").length;
-        $("#score").textContent = count + " / 26 passed";
-        $("#score").className = r.valid ? "" : "fail";
-        $("#uri").textContent = r.gs1DigitalLink;
-        $("#scope").textContent = r.scope.mandatory
-          ? "Article 77 · Mandatory from 18 Feb 2027"
-          : "Outside mandatory scope or incomplete";
-        $("#checks").replaceChildren();
-        for (const c of r.checks) {
-          const el = add(
-            $("#checks"),
-            "div",
-            c.id +
-              " · " +
-              c.field +
-              " · " +
-              (c.status === "pass" ? "✓" : c.message),
-            "check " + c.status,
-          );
-          if (c.status !== "pass") err.append(el.cloneNode(true));
+    timer = setTimeout(
+      async () => {
+        try {
+          const row = values(form),
+            r = await api("/api/verify", { row });
+          if (rev !== revision) return;
+          if (stage) {
+            track(stage);
+            runTracked = true;
+          }
+          $("#pro-result").hidden = !stage;
+          const count = r.checks.filter((x) => x.status === "pass").length;
+          $("#score").textContent = count + " / 26 passed";
+          $("#score").className = r.valid ? "" : "fail";
+          $("#uri").textContent = r.gs1DigitalLink;
+          $("#scope").textContent = r.scope.mandatory
+            ? "Article 77 · Mandatory from 18 Feb 2027"
+            : "Outside mandatory scope or incomplete";
+
+          if (stage === "sample_run" && !r.valid)
+            add(
+              err,
+              "p",
+              "To fix DPP-05 in this draft, change the last GTIN digit from 5 to 0. The GS1 link updates as you type.",
+            );
+          for (const c of r.checks) {
+            const el = add(
+              $("#checks"),
+              "div",
+              c.id +
+                " · " +
+                c.field +
+                " · " +
+                (c.status === "pass" ? "✓" : c.message),
+              "check " + c.status,
+            );
+            if (c.status !== "pass") err.append(el.cloneNode(true));
+          }
+          if (r.qrSvg) $("#qr").innerHTML = r.qrSvg;
+          else $("#qr").textContent = "Fix errors to preview QR";
+          const demo =
+            r.valid &&
+            samples.some((s) => JSON.stringify(s) === JSON.stringify(row));
+          $("#demo").hidden = !demo;
+          $("#demo").href = new URL(r.gs1DigitalLink, location.href).pathname;
+          btn.disabled = !r.valid;
+          btn.textContent =
+            rows.length > 1
+              ? "Publish " + rows.length + " passports →"
+              : demo
+                ? "Compile sample →"
+                : "Compile & publish →";
+        } catch (e) {
+          if (rev === revision) {
+            $("#score").textContent = "Check failed";
+            err.textContent = e.message;
+          }
         }
-        if (r.qrSvg) $("#qr").innerHTML = r.qrSvg;
-        const demo = samples
-          .slice(0, 2)
-          .some((s) => JSON.stringify(s) === JSON.stringify(row));
-        $("#demo").hidden = !demo;
-        $("#demo").href = new URL(r.gs1DigitalLink, location.href).pathname;
-        btn.disabled = !r.valid;
-        btn.textContent =
-          rows.length > 1
-            ? "Publish " + rows.length + " passports →"
-            : demo
-              ? "Compile sample →"
-              : "Compile & publish →";
-      } catch (e) {
-        if (rev === revision) err.textContent = e.message;
-      }
-    }, 180);
+      },
+      stage === "real_run" ? 180 : 0,
+    );
   }
-  form.oninput = update;
-  $("#sample").onchange = (e) => {
-    rows = [];
-    load(samples[e.target.value] || {});
-    $("#importMsg").textContent = "";
+  const select = $("#sample");
+  form.oninput = () => {
+    select.selectedIndex = -1;
+    update("real_run");
   };
+  function preset(value) {
+    select.value = value;
+    rows = [];
+    load(samples[value] || {}, value ? "sample_run" : null);
+    $("#importMsg").textContent = "";
+  }
+  select.onchange = () => preset(select.value);
+  document.querySelectorAll("[data-preset]").forEach((button) => {
+    button.onclick = () => {
+      preset(button.dataset.preset);
+      $("#verification").scrollIntoView({
+        block: matchMedia("(max-width: 780px)").matches ? "start" : "nearest",
+      });
+    };
+  });
   $("#importBtn").onclick = () => ($("#import").hidden = !$("#import").hidden);
   $("#file").onchange = async (e) =>
     ($("#raw").value = await e.target.files[0].text());
@@ -191,7 +233,9 @@ if ($("#data")) {
       const result = await api("/api/compile", {
         rows: [row, ...rows.slice(1)],
       });
-      track(demo ? "sample_run" : "real_run");
+      if (!runTracked) track(demo ? "sample_run" : "real_run");
+      runTracked = true;
+      $("#pro-result").hidden = false;
       out.replaceChildren();
       if (result.results) {
         add(out, "button", "Download all records and private keys").onclick =
@@ -330,15 +374,20 @@ if ($("#check")) {
   }
   $("#input").oninput = () => {
     clearTimeout(timer);
-    timer = setTimeout(check, 350);
+    timer = setTimeout(() => {
+      if ($("#input").value.trim()) track("real_run");
+      check();
+    }, 350);
   };
   $("#example").onclick = () => {
+    clearTimeout(timer);
     $("#input").value = $("#input").placeholder;
     track("sample_run");
     check();
   };
   $("#check").onclick = () => {
-    track("real_run");
+    clearTimeout(timer);
+    if ($("#input").value.trim()) track("real_run");
     check();
   };
 }

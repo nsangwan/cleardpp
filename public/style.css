@@ -422,3 +422,51 @@ footer p {
     padding: 7px 9px;
   }
 }
+.presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.presets button {
+  text-align: left;
+  padding: 14px;
+  line-height: 1.35;
+  background: white;
+  border-color: #c9cec5;
+}
+.presets button:hover,
+.presets button:focus-visible {
+  background: #ffdf58;
+  border-color: #252b26;
+}
+.presets span {
+  display: block;
+  margin-top: 6px;
+  color: #176341;
+  font: bold 12px monospace;
+}
+.presets [data-preset="2"] span {
+  color: #9c3819;
+}
+#pro-result {
+  padding: 18px;
+  background: #f5f7ef;
+  border-left: 4px solid #ffce00;
+  font-size: 14px;
+}
+#pro-result ul {
+  padding-left: 18px;
+}
+#pro-result li {
+  margin-bottom: 8px;
+}
+@media (max-width: 900px) {
+  .presets {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .presets button {
+    padding: 10px;
+    font-size: 14px;
+  }
+}

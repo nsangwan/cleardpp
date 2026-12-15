@@ -73,7 +73,24 @@ export const samples = [
     ratedEnergyKwh: 720,
     carbonFootprintClass: "X",
   },
+  {
+    ...pack,
+    model: "Stuttgart EV Traction Pack",
+    gtin: "04260731420034",
+    serial: "EV-2027-001",
+    batteryCategory: "EV",
+    ratedCapacityAh: 150,
+    nominalVoltageV: 400,
+    ratedEnergyKwh: 60,
+    massKg: 425,
+    minVoltageV: 320,
+    maxVoltageV: 450,
+    cellFormFactor: "prismatic",
+    docReference: "DE-EV-27",
+    testReportRef: "LAB-EV-26",
+  },
 ];
+export const demos = samples.filter((sample) => sample !== samples[2]);
 export const supplierFields = [
   "chemistry",
   "carbonFootprintKgCo2ePerKwh",
