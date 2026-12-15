@@ -449,6 +449,7 @@ footer p {
 .presets [data-preset="2"] span {
   color: #9c3819;
 }
+#check-offer,
 #batch-offer,
 #pro-result {
   padding: 18px;

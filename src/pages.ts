@@ -59,7 +59,7 @@ const esc = (x: unknown) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 function shell(path: string, title: string, body: string, privatePage = false) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} | ClearDPP</title><meta name="description" content="${esc(title)}. Check battery data against 26 technical rules, generate a GS1 QR and export tiered JSON-LD for 18 February 2027."><link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css">${privatePage ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${base + path}"><script src="/metrics.js"></script><script defer src="https://ops.pistacks.com/beacon.js" data-app="cleardpp"></script>`}<script defer src="/app.js"></script></head><body>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} | ClearDPP</title><meta name="description" content="${esc(title)}. Check battery data against 26 technical rules, generate a GS1 QR and export tiered JSON-LD for 18 February 2027."><link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css">${privatePage ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${base + path}"><script src="/metrics.js"></script>`}<script defer src="/app.js"></script>${privatePage ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="cleardpp"></script>'}</head><body>
 <header><nav><a class="brand" href="/"><img src="/logo.png" width="33" height="33" alt="">ClearDPP</a><a href="/#workbench">Compiler</a><a href="/eu-battery-passport-qr-checker">QR checker</a><a href="/docs">Docs</a><a href="/pricing" class="upgrade">Pricing ↗</a></nav></header>
 <main>${body}</main><footer><div><strong>ClearDPP</strong> · EU Battery Passport Edition</div><a href="/ebike-lmt-battery-passport-2027">E-bikes & LMT</a><a href="/industrial-battery-passport-2kwh">Industrial & ESS</a><a href="/gs1-digital-link-dpp-validator">GS1 validator</a><a href="/ev-battery-passport-validator">EV batteries</a><a href="/battery-carbon-footprint-dpp-checker">Carbon footprint</a><a href="${generator}">Battery QR generator</a><a href="${regulation}">Regulation checker</a><a href="${oem}">OEM API</a><a href="https://pistacks.com">PiStacks</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><p>Technical checks only. Verify declarations, applicable dates and customs requirements independently. This is not legal advice or EU certification.</p></footer></body></html>`;
 }
@@ -93,6 +93,14 @@ const presets = [
   "Failing DPP-05 record",
   "EV 60 kWh pack",
 ];
+function proButton(checkout: string) {
+  return `<a class="btn upgrade" data-upgrade-cta="post_run_pro" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro · $99/mo ↗</a>`;
+}
+
+function checkerResult(checkout: string) {
+  return `<div id="result" role="status"></div><aside hidden id="check-offer"><h3>Publish your own GS1 QR links</h3><p>Compile up to 50 battery passports per request from CSV or JSON with ClearDPP Pro.</p>${proButton(checkout)}</aside>`;
+}
+
 function bench(index: number, checkout: string, carbon: boolean, path: string) {
   const diagnostic = diagnostics[path];
   const order = presets.map((_, i) => i);
@@ -110,7 +118,7 @@ function bench(index: number, checkout: string, carbon: boolean, path: string) {
 <textarea id="batch-input" aria-label="Batch CSV or JSON" placeholder="model,gtin,serial,…"></textarea>
 <button id="batch-run">Verify batch →</button>
 <p id="batch-summary" role="status"></p><div id="batch-results"></div>
-<aside hidden id="batch-offer"><h3>${offer.plan}</h3><p>Collect corrections with supplier links, then publish up to 50 packs per request with hosted GS1 QR links.</p><a class="btn upgrade" data-upgrade-cta="batch-verify" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro ↗</a></aside>
+<aside hidden id="batch-offer"><h3>${offer.plan}</h3><p>Collect corrections with supplier links, then publish up to 50 packs per request with hosted GS1 QR links.</p>${proButton(checkout)}</aside>
 </article>
 <div id="single"><div class="presets" role="group" aria-label="Load and verify a sample">${order.map((i) => `<button type="button" data-preset="${i}" aria-controls="data verification">${i === 2 ? "Load" : "Load &amp; verify"} ${i === index && diagnostic ? diagnostic.preset : presets[i]}<span>${i === 2 ? "See remediation →" : "26/26 PASS →"}</span></button>`).join("")}</div>
 <div class="grid"><article><div class="bar"><h3>Battery data</h3><button id="importBtn" class="secondary">↑ Import data</button></div>
@@ -124,8 +132,8 @@ ${path === generator ? '<button class="secondary" id="svg" disabled>Download SVG
 <details ${path === regulation ? "open" : ""}><summary>View all 26 checks</summary><div id="checks"></div></details><div id="errors" role="status"></div>
 <p>Compile to publish public fields at the QR address. Save your private access tokens after publishing. Samples are already live.</p>
 <button id="compile">Compile & publish →</button><div id="output"></div><p><a id="demo" href="${link(r)}">Open live sample ↗</a></p>
-<aside hidden id="pro-result"${diagnostic ? " data-diagnostic" : ""}><h3>${offer.plan}</h3>${diagnostic ? `<p>${diagnostic.benefit}</p>` : ""}<ul>${offer.deliverables.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
-<a class="btn upgrade" data-upgrade-cta="post-verify-result" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro ↗</a></aside></article></div></div>
+<aside hidden id="pro-result"><h3>${offer.plan}</h3>${diagnostic ? `<p>${diagnostic.benefit}</p>` : ""}<ul>${offer.deliverables.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
+${proButton(checkout)}</aside></article></div></div>
 <script type="application/json" id="samples">${JSON.stringify(samples)}</script></section>`;
 }
 const anchor = `<section class="note"><h2>What changes on 18 February 2027?</h2><p>Under <a href="https://eur-lex.europa.eu/eli/reg/2023/1542/oj/eng">Regulation (EU) 2023/1542, Article 77 and Annex XIII</a>, every EV and LMT battery placed on the market or put into service from this date needs a passport. That includes e-bikes and e-scooters with no kWh minimum. Industrial batteries qualify above 2 kWh. Exactly 2 kWh falls outside this threshold.</p><p>Prepare identifiers and supplier evidence before import. The <a href="https://single-market-economy.ec.europa.eu/single-market/digital-product-passport_en">European Commission timeline</a> lists 20 July 2026 as the EU DPP Registry operational date. Review filing arrangements under <a href="https://eur-lex.europa.eu/eli/reg_impl/2026/1778/oj/eng">Regulation (EU) 2026/1778</a> against the current filing interface. A successful check does not guarantee customs release.</p></section>`;
@@ -174,14 +182,14 @@ export function page(path: string, checkout: string, polar: boolean) {
     path === "/eu-battery-passport-qr-checker" ||
     path === "/gs1-digital-link-dpp-validator"
   )
-    body = `<article><label>Paste the URL from a QR scan or a JSON-LD passport<textarea id="input" placeholder="${link(samples[0])}"></textarea></label><button id="check">Check now →</button> <button class="secondary" id="example">Try sample</button><div id="result" role="status"></div></article>${anchor}`;
+    body = `<article><label>Paste the URL from a QR scan or a JSON-LD passport<textarea id="input" placeholder="${link(samples[0])}"></textarea></label><button id="check">Check now →</button> <button class="secondary" id="example">Try sample</button>${checkerResult(checkout)}</article>${anchor}`;
   else
     return shell(
       path,
       title,
       `<section class="hero"><div><small><i></i> REGULATION (EU) 2023/1542</small><h1>${path === "/" ? "EU Battery Passport<br>Compiler" : esc(title)}<span>.</span></h1><p>${diagnostics[path]?.intro ?? `${intro} Verify 26 EU 2023/1542 battery passport rules, including GS1 Digital Link and GTIN Mod-10. Choose a sample for a live QR preview, then compile tiered JSON-LD for 18 Feb 2027.`}</p><div class="actions"><a class="btn" href="#workbench">Try a live sample ↓</a><a class="secondary" href="/eu-battery-passport-qr-checker">Check a QR link ↗</a></div></div><img src="/battery.svg" alt="Exploded view of a battery pack and its QR carrier"></section>
 <div class="deadline"><strong>18 FEB 2027</strong> <span>Passport deadline for EV, all LMT and industrial batteries over 2 kWh</span><a href="/docs">Article 77 ↗</a></div>${bench(index, checkout, carbon, path)}
-${path === regulation ? `<article><h2>Public JSON-LD validator</h2><label>Check structure and identifiers<textarea id="input">${esc(JSON.stringify(documents(samples[index]).tiers.public, null, 2))}</textarea></label><button id="check">Validate JSON-LD</button> <button class="secondary" id="example">Try EV sample</button><div id="result" role="status"></div></article>` : ""}
+${path === regulation ? `<article><h2>Public JSON-LD validator</h2><label>Check structure and identifiers<textarea id="input">${esc(JSON.stringify(documents(samples[index]).tiers.public, null, 2))}</textarea></label><button id="check">Validate JSON-LD</button> <button class="secondary" id="example">Try EV sample</button>${checkerResult(checkout)}</article>` : ""}
 ${anchor}`,
     );
   return shell(path, title, `<h1 class="sub">${esc(title)}</h1>${body}`);

@@ -1,22 +1,46 @@
 const $ = (s) => document.querySelector(s);
-function track(stage, cta) {
-  if (location.hostname === "dpp.pistacks.com" && !$("#supplier"))
-    navigator.sendBeacon?.(
-      "https://ops.pistacks.com/v1/beacon",
-      JSON.stringify({
-        app: "cleardpp",
-        kind: "funnel",
-        stage,
-        cta,
-        route: location.pathname,
-      }),
-    );
+function track(stage, context) {
+  if (location.hostname !== "dpp.pistacks.com" || $("#supplier")) return;
+  let isInternal =
+    navigator.webdriver === true ||
+    new URLSearchParams(location.search).get("internal") === "1";
+  try {
+    isInternal ||= localStorage.getItem("pistack_internal") === "1";
+  } catch {
+    // Storage may be disabled.
+  }
+  const endpoint = "https://ops.pistacks.com/v1/beacon";
+  const body = JSON.stringify({
+    app: "cleardpp",
+    kind: "funnel",
+    stage,
+    route: location.pathname,
+    context,
+    isInternal,
+  });
+  if (!navigator.sendBeacon?.(endpoint, body))
+    fetch(endpoint, {
+      method: "POST",
+      body,
+      credentials: "omit",
+      keepalive: true,
+    }).catch(() => {});
 }
-document.querySelectorAll(".upgrade").forEach((a) => {
-  a.onclick = (event) => {
-    event.stopPropagation();
-    track("upgrade_click", a.dataset.upgradeCta || a.dataset.opsUpgrade);
-  };
+document.addEventListener("click", (event) => {
+  const cta = event.target.closest?.(
+    '[data-upgrade-cta], [data-ops-upgrade], .upgrade, a[href*="buy.polar.sh"], a[href*="/pricing"]',
+  );
+  if (!cta) return;
+  // app.js runs before beacon.js. Skip its document listener for this click
+  // while preserving the link's default navigation.
+  event.stopImmediatePropagation();
+  track(
+    "upgrade_click",
+    cta.dataset.upgradeCta ||
+      cta.dataset.opsUpgrade ||
+      cta.getAttribute("href") ||
+      cta.textContent.trim(),
+  );
 });
 async function api(path, body, key = sessionStorage.getItem("pro")) {
   const response = await fetch(path, {
@@ -150,7 +174,7 @@ if ($("#batch")) {
           " passed · " +
           failed +
           " failed";
-        offer.hidden = !data.upgrade;
+        offer.hidden = false;
         for (const row of data.results) {
           const details = add(results, "details", "");
           add(
@@ -226,8 +250,7 @@ if ($("#data")) {
             track(stage);
             runTracked = true;
           }
-          $("#pro-result").hidden =
-            !stage && !$("#pro-result").hasAttribute("data-diagnostic");
+          $("#pro-result").hidden = false;
           const count = r.checks.filter((x) => x.status === "pass").length;
           $("#score").textContent = count + " / 26 passed";
           $("#score").className = r.valid ? "" : "fail";
@@ -435,6 +458,7 @@ if ($("#check")) {
       input = $("#input").value.trim(),
       target = $("#result");
     target.replaceChildren();
+    $("#check-offer").hidden = true;
     if (!input) return;
     try {
       const obj = input.startsWith("{") ? JSON.parse(input) : null;
@@ -478,8 +502,10 @@ if ($("#check")) {
       );
       if (r.warnings.length) add(target, "p", r.warnings.join(" "), "warning");
     } catch (e) {
+      if (v !== version) return;
       target.textContent = e.message;
     }
+    $("#check-offer").hidden = false;
   }
   $("#input").oninput = () => {
     clearTimeout(timer);

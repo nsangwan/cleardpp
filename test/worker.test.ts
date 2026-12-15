@@ -487,11 +487,9 @@ it("offers Pro in the verification card with checkout or pricing fallback", () =
   expect(card).toContain("50 packs per request");
   expect(card).toContain("100 Workers AI");
   expect(card).toContain("https://dpp.pistacks.com/mcp");
-  expect(card).toContain(
-    'data-upgrade-cta="post-verify-result" href="/pricing"',
-  );
+  expect(card).toContain('data-upgrade-cta="post_run_pro" href="/pricing"');
   expect(page("/", "https://checkout.example/pay", true)).toContain(
-    'data-upgrade-cta="post-verify-result" href="https://checkout.example/pay"',
+    'data-upgrade-cta="post_run_pro" href="https://checkout.example/pay"',
   );
 });
 
@@ -612,5 +610,26 @@ it.each([
     expect(html.match(/data-preset="(\d)"/)?.[1]).toBe(String(index));
     expect(html).toContain('value="' + index + '" selected');
     expect(html).toContain("Batch CSV");
+  }
+});
+
+it.each([
+  ["/", ["batch-offer", "pro-result"]],
+  ["/eu-battery-passport-qr-checker", ["check-offer"]],
+  [
+    "/eu-battery-regulation-2023-1542-checker",
+    ["check-offer", "batch-offer", "pro-result"],
+  ],
+] as const)("offers checkout after each result on %s", (route, ids) => {
+  const html = page(route, "https://buy.polar.sh/test", true);
+  expect(html).toMatch(
+    /defer src="\/app.js".*defer src="https:\/\/ops.pistacks.com\/beacon.js"/,
+  );
+  for (const id of ids) {
+    const offer = html.split(`id="${id}"`)[1]?.split("</aside>")[0];
+    expect(offer).toContain(
+      'data-upgrade-cta="post_run_pro" href="https://buy.polar.sh/test"',
+    );
+    expect(offer).toContain("$99/mo");
   }
 });

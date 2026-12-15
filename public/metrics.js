@@ -8,16 +8,9 @@ if (navigator.sendBeacon) {
     if (url !== endpoint && url !== "https://ops.preps.in/v1/beacon")
       return send(url, body);
     if (location.hostname !== "dpp.pistacks.com") return true;
-    // beacon.js also reports pricing/Polar clicks with the raw checkout URL.
-    // app.js sends a single string beacon with the CTA name instead.
-    if (body instanceof Blob && body.type === "application/json") {
-      body
-        .text()
-        .then((text) => {
-          if (JSON.parse(text).stage !== "upgrade_click") post(text);
-        })
-        .catch(() => {});
-    } else post(body);
+    if (body instanceof Blob && body.type === "application/json")
+      body.text().then(post).catch(() => {});
+    else post(body);
     return true;
     function post(body) {
       fetch(endpoint, {
