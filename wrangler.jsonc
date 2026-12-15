@@ -12,6 +12,8 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DppWorkspaceDO"] }],
   "vars": {
     "SENTRY_DSN": "https://cfa8fc9e15b7b45bdfafe7f8ad92f62c@o4511750465650688.ingest.de.sentry.io/4512598227812432",
-    "POLAR_CHECKOUT_URL": "mailto:hello@preps.in?subject=ClearDPP%20Pro%20(%2499%2Fmo)%20Activation",
+    "POLAR_CHECKOUT_URL": "https://buy.polar.sh/polar_cl_gBCnAAPulAn68bRAksH0rg24TvQEYLkMlKCc336P5vv",
+    "POLAR_ORGANIZATION_ID": "2ac2e0b7-0186-4cc8-bf1c-108d1e3171ab",
+    "POLAR_BENEFIT_ID": "054d1a2c-b723-4d61-8597-3a0c7a16fe7f",
   },
 }
