@@ -461,6 +461,86 @@ tools.forEach((t, i) =>
     );
   }),
 );
+const callTool = async (name: string, args: unknown) =>
+  (await rpc("tools/call", { name, arguments: args })).result;
+
+it.each(["url", "digital_link", "gs1Uri"])(
+  "MCP validates a trimmed %s",
+  async (key) => {
+    const result = await callTool(
+      "validate_gs1_digital_link",
+      JSON.stringify({ uri: " ", [key]: " " + link(r) + " " }),
+    );
+    expect(result).toMatchObject({
+      isError: false,
+      structuredContent: { valid: true },
+    });
+  },
+);
+
+it.each([undefined, {}, { uri: "" }, { url: "  ", uri: 123 }])(
+  "MCP reports missing uri for %j",
+  async (args) => {
+    const result = await callTool("validate_gs1_digital_link", args);
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.errors[0]).toMatch(/\buri\b/);
+    expect(result.content[0].text).not.toContain("credentials");
+  },
+);
+
+it("MCP skips DPP-05 telemetry for absent links", async () => {
+  expect(
+    await captureFriction("/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "validate_gs1_digital_link", arguments: {} },
+    }),
+  ).toBeUndefined();
+});
+
+it.each([
+  [2, false],
+  ["2.1", true],
+] as const)(
+  "MCP checks industrial scope for %s kWh",
+  async (energy, mandatory) => {
+    const result = await callTool("check_battery_passport_scope", {
+      battery_category: "industrial",
+      rated_energy_kwh: energy,
+    });
+    expect(result).toMatchObject({
+      isError: false,
+      structuredContent: { mandatory },
+    });
+  },
+);
+
+it("MCP rejects nonnumeric energy", async () => {
+  expect(
+    (
+      await callTool("check_battery_passport_scope", {
+        category: "ev",
+        kwh: "3 kWh",
+      })
+    ).isError,
+  ).toBe(true);
+});
+
+it.each(["record", "records"])("MCP compiles snake_case %s", async (key) => {
+  const snake = Object.fromEntries(
+    Object.entries(r).map(([field, value]) => [
+      field.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase()),
+      value,
+    ]),
+  );
+  const result = await callTool("verify_and_compile_battery_passport", {
+    [key]: JSON.stringify(key === "records" ? [snake] : snake),
+  });
+  expect(result.isError).toBe(false);
+  expect(result.structuredContent.qrSvg).toEqual(compile(r).qrSvg);
+});
+
 it("GET MCP", async () => expect((await get("/mcp")).status).toBe(405));
 it("notification", async () =>
   expect(

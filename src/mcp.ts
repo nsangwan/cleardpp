@@ -1,4 +1,5 @@
 import registry from "../server.json";
+import { normalizeMcpArguments } from "./normalize";
 import { proUpgrade } from "./pro";
 import { samples, type Row } from "./samples";
 import { categories } from "./verifier";
@@ -214,9 +215,17 @@ export async function mcp(
   if (method === "tools/list") return respond({ result: { tools } });
   if (method !== "tools/call") return error(-32601, "Method not found");
   const i = tools.findIndex((t) => t.name === params?.name);
-  if (i < 0 || !params.arguments || typeof params.arguments !== "object")
-    return error(-32602, "Unknown tool or missing arguments");
-  const response = await call(i, params.arguments);
+  if (i < 0) return error(-32602, "Unknown tool or missing arguments");
+  const name = tools[i].name;
+  const args = normalizeMcpArguments(name, params.arguments);
+  if (!args) return error(-32602, "Unknown tool or missing arguments");
+  const response =
+    name === "validate_gs1_digital_link" && !args.uri
+      ? Response.json({
+          valid: false,
+          errors: ["Provide a non-empty uri string for the GS1 Digital Link."],
+        })
+      : await call(i, args);
   const result = await response.json<Row>();
   result.proUpgrade = proUpgrade(checkout);
   return respond({
