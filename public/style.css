@@ -485,6 +485,87 @@ footer p {
 code {
   overflow-wrap: anywhere;
 }
+.checkout-banner {
+  margin: 22px 0 0;
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: #e2f6e9;
+  border: 1px solid #9ad3b7;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.checkout-banner strong {
+  color: #176345;
+  font-size: 15px;
+}
+.checkout-banner p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: #191e1b;
+}
+.checkout-banner .secondary {
+  padding: 9px 14px;
+  font-size: 13px;
+}
+.pro-context {
+  margin: 8px 0 10px;
+  font-weight: 600;
+  color: #176345;
+}
+.wise-panel {
+  margin-top: 14px;
+  border-top: 1px solid #d8ddd4;
+  padding-top: 4px;
+}
+.wise-panel summary {
+  font-size: 14px;
+  padding: 10px 0;
+}
+.wise-form {
+  margin-top: 8px;
+  max-width: 640px;
+}
+.wise-form p {
+  margin: 0 0 10px;
+}
+.wise-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+}
+.wise-form textarea {
+  min-height: 70px;
+}
+.wise-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.wise-status {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wise-status.fail {
+  background: transparent;
+}
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (max-width: 780px) {
+  .wise-grid {
+    grid-template-columns: 1fr;
+  }
+}
 [hidden] {
   display: none !important;
 }

@@ -1,14 +1,18 @@
 const $ = (s) => document.querySelector(s);
-function track(stage, context) {
-  if (location.hostname !== "dpp.pistacks.com" || $("#supplier")) return;
-  let isInternal =
+function isInternalTraffic() {
+  let internal =
     navigator.webdriver === true ||
     new URLSearchParams(location.search).get("internal") === "1";
   try {
-    isInternal ||= localStorage.getItem("pistack_internal") === "1";
+    internal ||= localStorage.getItem("pistack_internal") === "1";
   } catch {
     // Storage may be disabled.
   }
+  return internal;
+}
+function track(stage, context) {
+  if (location.hostname !== "dpp.pistacks.com" || $("#supplier")) return;
+  const isInternal = isInternalTraffic();
   const endpoint = "https://ops.pistacks.com/v1/beacon";
   const body = JSON.stringify({
     app: "cleardpp",
@@ -26,22 +30,153 @@ function track(stage, context) {
       keepalive: true,
     }).catch(() => {});
 }
+function sendUpgradeIntent(source, tier, currency) {
+  if ($("#supplier")) return;
+  const payload = { action: "upgrade_click" };
+  if (tier) payload.tier = tier;
+  if (source) payload.source = String(source).slice(0, 80);
+  if (currency && ["EUR", "GBP", "USD", "CAD"].includes(currency))
+    payload.currency = currency;
+  const headers = { "Content-Type": "application/json" };
+  if (isInternalTraffic()) headers["X-PiStack-Internal"] = "1";
+  fetch("/api/v1/intent", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => {});
+}
 document.addEventListener("click", (event) => {
   const cta = event.target.closest?.(
     '[data-upgrade-cta], [data-ops-upgrade], .upgrade, a[href*="buy.polar.sh"], a[href*="/pricing"]',
   );
   if (!cta) return;
   // app.js runs before beacon.js. Skip its document listener for this click
-  // while preserving the link's default navigation.
+  // while preserving the link's default navigation (zero double-counting).
   event.stopImmediatePropagation();
-  track(
-    "upgrade_click",
-    cta.dataset.upgradeCta ||
-      cta.dataset.opsUpgrade ||
-      cta.getAttribute("href") ||
-      cta.textContent.trim(),
-  );
+  if (cta.matches?.("summary") && cta.parentElement?.open) return;
+  const source =
+    cta.dataset?.upgradeCta ||
+    cta.dataset?.opsUpgrade ||
+    cta.getAttribute?.("href") ||
+    cta.textContent?.trim() ||
+    "upgrade_click";
+  const tier = cta.dataset?.upgradeTier || "pro";
+  const form = cta.closest?.("aside, article")?.querySelector?.(".wise-form");
+  const currency = form?.querySelector?.('select[name="currency"]')?.value;
+  sendUpgradeIntent(source, tier, currency);
 });
+let conversionConfigLoaded = false;
+function hydrateConversionConfig() {
+  if (conversionConfigLoaded || typeof fetch !== "function") return;
+  conversionConfigLoaded = true;
+  Promise.resolve(fetch("/api/v1/config"))
+    .then((resp) => (resp && resp.ok ? resp.json() : null))
+    .then((cfg) => {
+      if (!cfg) return;
+      if (cfg.checkout?.pro && typeof cfg.checkout.pro === "string") {
+        document.querySelectorAll?.("[data-polar-checkout]")?.forEach((el) => {
+          el.href = cfg.checkout.pro;
+        });
+      }
+      if (Array.isArray(cfg.currencies) && cfg.currencies.length > 0) {
+        document
+          .querySelectorAll?.('.wise-form select[name="currency"]')
+          ?.forEach((sel) => {
+            const current = sel.value;
+            sel.replaceChildren();
+            for (const ccy of cfg.currencies) {
+              const opt = document.createElement("option");
+              opt.value = ccy;
+              opt.textContent = ccy;
+              sel.append(opt);
+            }
+            if (cfg.currencies.includes(current)) sel.value = current;
+          });
+      }
+    })
+    .catch(() => {});
+}
+const checkoutBanner = $("#checkout-success-banner");
+if (checkoutBanner) {
+  if (new URLSearchParams(location.search).get("checkout") === "success") {
+    checkoutBanner.hidden = false;
+    const keyInput = $("#key");
+    if (keyInput) keyInput.focus();
+  }
+  const dismissBtn = $("#checkout-success-dismiss");
+  if (dismissBtn) {
+    dismissBtn.onclick = () => {
+      checkoutBanner.hidden = true;
+    };
+  }
+}
+document.querySelectorAll?.("[data-wise-form]")?.forEach((leadForm) => {
+  const statusEl = leadForm.querySelector(".wise-status");
+  const submitBtn = leadForm.querySelector('button[type="submit"]');
+  leadForm.onsubmit = async (event) => {
+    event.preventDefault();
+    if (submitBtn?.disabled) return;
+    if (submitBtn) submitBtn.disabled = true;
+    if (statusEl) {
+      statusEl.className = "wise-status";
+      statusEl.textContent = "Sending invoice request…";
+    }
+    try {
+      const fd = new FormData(leadForm);
+      const body = {
+        email: String(fd.get("email") || "").trim(),
+        company: String(fd.get("company") || "").trim(),
+        plan: String(fd.get("plan") || "pro"),
+        currency: String(fd.get("currency") || "EUR"),
+        notes: String(fd.get("notes") || "").trim(),
+        website: String(fd.get("website") || ""),
+      };
+      const headers = { "Content-Type": "application/json" };
+      if (isInternalTraffic()) headers["X-PiStack-Internal"] = "1";
+      const resp = await fetch("/api/v1/lead", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (statusEl) statusEl.replaceChildren();
+      if (resp.ok && data.ok) {
+        if (data.delivered) leadForm.reset();
+        if (statusEl) {
+          statusEl.className = "wise-status pass";
+          statusEl.textContent = data.nextSteps || "Invoice request received.";
+        }
+        return;
+      }
+      if (statusEl) {
+        statusEl.className = "wise-status fail";
+        statusEl.textContent =
+          data.error ||
+          data.nextSteps ||
+          "Could not submit invoice request. Check your entries or email nitin@pistacks.com.";
+        if (data.mailtoHref) {
+          statusEl.append(" ");
+          const fallback = document.createElement("a");
+          fallback.href = data.mailtoHref;
+          fallback.textContent = "Open pre-filled email to nitin@pistacks.com";
+          statusEl.append(fallback);
+        }
+      }
+    } catch {
+      if (statusEl) {
+        statusEl.className = "wise-status fail";
+        statusEl.textContent =
+          "Network error sending request. Email nitin@pistacks.com directly.";
+      }
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  };
+});
+if (document.querySelectorAll?.("[data-wise-form]")?.length) {
+  hydrateConversionConfig();
+}
 async function api(path, body, key = sessionStorage.getItem("pro")) {
   const response = await fetch(path, {
     method: body ? "POST" : "GET",
@@ -219,6 +354,22 @@ if ($("#data")) {
     revision = 0,
     runTracked = false,
     timer;
+  function noteExport(label) {
+    const offer = $("#pro-result");
+    if (!offer) return;
+    hydrateConversionConfig();
+    const ctx = $("#pro-context");
+    if (ctx) {
+      ctx.textContent =
+        "Exported " +
+        label +
+        ". Upgrade to ClearDPP Pro to publish up to 50 packs per request with hosted GS1 links, or request a Wise B2B invoice below.";
+      ctx.hidden = false;
+    }
+    const cta = offer.querySelector("[data-polar-checkout]");
+    if (cta?.dataset) cta.dataset.upgradeCta = "post_export_pro";
+    offer.hidden = false;
+  }
   form.onsubmit = (e) => e.preventDefault();
   function load(row, stage = "real_run") {
     for (const input of form.querySelectorAll("input")) {
@@ -289,8 +440,10 @@ if ($("#data")) {
           $("#demo").href = new URL(r.gs1DigitalLink, location.href).pathname;
           if ($("#svg")) {
             $("#svg").disabled = !r.qrSvg;
-            $("#svg").onclick = () =>
+            $("#svg").onclick = () => {
               download(row.serial + ".svg", r.qrSvg, "image/svg+xml");
+              noteExport("QR SVG");
+            };
           }
           btn.disabled = !r.valid;
           btn.textContent =
@@ -369,7 +522,10 @@ if ($("#data")) {
       out.replaceChildren();
       if (result.results) {
         add(out, "button", "Download all records and private keys").onclick =
-          () => download("private-batch.json", result);
+          () => {
+            download("private-batch.json", result);
+            noteExport("batch JSON");
+          };
         return;
       }
       for (const [name, data, type] of [
@@ -381,7 +537,7 @@ if ($("#data")) {
         ["Private access tokens", result.accessTokens],
       ]) {
         if (data)
-          add(out, "button", "↓ " + name, "secondary").onclick = () =>
+          add(out, "button", "↓ " + name, "secondary").onclick = () => {
             download(
               name +
                 (type === "image/svg+xml"
@@ -392,6 +548,8 @@ if ($("#data")) {
               data,
               type,
             );
+            noteExport(name);
+          };
       }
       add(out, "a", "Open hosted passport ↗").href = result.gs1DigitalLink;
       const link = add(out, "a", "");

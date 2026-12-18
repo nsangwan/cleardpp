@@ -1,4 +1,4 @@
-import { proUpgrade } from "./pro";
+import { BILLING_CURRENCIES, proUpgrade } from "./pro";
 import { base, compile, documents, link } from "./compiler";
 import { samples, supplierFields, type Row } from "./samples";
 import { verify } from "./verifier";
@@ -58,10 +58,17 @@ const esc = (x: unknown) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+function checkoutBanner(path: string) {
+  const linkHtml =
+    path === "/pricing"
+      ? ""
+      : ' <a href="/pricing#license-activation">Activate license key →</a>';
+  return `<section id="checkout-success-banner" class="checkout-banner" role="status" aria-live="polite" hidden><div><strong>ClearDPP Pro payment received</strong><p>Check your Polar receipt email for your license key, then activate it to unlock unlimited passports, 50-pack bulk compilation, and 100 monthly AI extractions.${linkHtml}</p></div><button type="button" id="checkout-success-dismiss" class="secondary">Dismiss</button></section>`;
+}
 function shell(path: string, title: string, body: string, privatePage = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} | ClearDPP</title><meta name="description" content="${esc(title)}. Check battery data against 26 technical rules, generate a GS1 QR and export tiered JSON-LD for 18 February 2027."><link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css">${privatePage ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${base + path}"><script src="/metrics.js"></script>`}<script defer src="/app.js"></script>${privatePage ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="cleardpp"></script>'}</head><body>
 <header><nav><a class="brand" href="/"><img src="/logo.png" width="33" height="33" alt="">ClearDPP</a><a href="/#workbench">Compiler</a><a href="/eu-battery-passport-qr-checker">QR checker</a><a href="/docs">Docs</a><a href="/pricing" class="upgrade">Pricing ↗</a></nav></header>
-<main>${body}</main><footer><div><strong>ClearDPP</strong> · EU Battery Passport Edition</div><a href="/ebike-lmt-battery-passport-2027">E-bikes & LMT</a><a href="/industrial-battery-passport-2kwh">Industrial & ESS</a><a href="/gs1-digital-link-dpp-validator">GS1 validator</a><a href="/ev-battery-passport-validator">EV batteries</a><a href="/battery-carbon-footprint-dpp-checker">Carbon footprint</a><a href="${generator}">Battery QR generator</a><a href="${regulation}">Regulation checker</a><a href="${oem}">OEM API</a><a href="https://pistacks.com">PiStacks</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><p>Technical checks only. Verify declarations, applicable dates and customs requirements independently. This is not legal advice or EU certification.</p></footer></body></html>`;
+<main>${privatePage ? "" : checkoutBanner(path)}${body}</main><footer><div><strong>ClearDPP</strong> · EU Battery Passport Edition</div><a href="/ebike-lmt-battery-passport-2027">E-bikes & LMT</a><a href="/industrial-battery-passport-2kwh">Industrial & ESS</a><a href="/gs1-digital-link-dpp-validator">GS1 validator</a><a href="/ev-battery-passport-validator">EV batteries</a><a href="/battery-carbon-footprint-dpp-checker">Carbon footprint</a><a href="${generator}">Battery QR generator</a><a href="${regulation}">Regulation checker</a><a href="${oem}">OEM API</a><a href="https://pistacks.com">PiStacks</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><p>Technical checks only. Verify declarations, applicable dates and customs requirements independently. This is not legal advice or EU certification.</p></footer></body></html>`;
 }
 const labels: Row = {
   gtin: "GTIN",
@@ -94,11 +101,18 @@ const presets = [
   "EV 60 kWh pack",
 ];
 function proButton(checkout: string) {
-  return `<a class="btn upgrade" data-upgrade-cta="post_run_pro" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro · $99/mo ↗</a>`;
+  return `<a class="btn upgrade" data-polar-checkout="1" data-upgrade-tier="pro" data-upgrade-cta="post_run_pro" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro · $99/mo ↗</a>`;
+}
+
+function wiseInvoicePanel(prefix: string) {
+  const currencyOptions = BILLING_CURRENCIES.map(
+    (ccy) => `<option value="${ccy}">${ccy}</option>`,
+  ).join("");
+  return `<details class="wise-panel" id="${prefix}-wise-panel"><summary data-upgrade-cta="wise_invoice_toggle" data-upgrade-tier="wise_invoice">Need a multi-currency Wise B2B invoice? Request an invoice in EUR, GBP, USD, or CAD</summary><form class="wise-form" data-wise-form="1" id="${prefix}-wise-form"><p>We send a Wise Business invoice payable by local bank transfer (SEPA, Faster Payments, ACH, or EFT) within 1 business day.</p><div class="wise-grid"><label>Work email<input name="email" type="email" required autocomplete="email" placeholder="compliance@importer.eu"></label><label>Company or importer<input name="company" type="text" required maxlength="120" autocomplete="organization" placeholder="Nordic Mobility GmbH"></label></div><div class="wise-grid"><label>Plan<select name="plan"><option value="pro">ClearDPP Pro — $99/mo</option><option value="team">ClearDPP Team — $249/mo</option><option value="enterprise">OEM / Enterprise — custom</option></select></label><label>Billing currency<select name="currency">${currencyOptions}</select></label></div><label>Notes (optional)<textarea name="notes" rows="2" maxlength="1000" placeholder="Monthly battery pack volume, VAT ID, or billing contact"></textarea></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="hp-field"><div class="wise-actions"><button type="submit" class="secondary">Send Wise invoice request</button><p class="wise-status" role="status" aria-live="polite"></p></div></form></details>`;
 }
 
 function checkerResult(checkout: string) {
-  return `<div id="result" role="status"></div><aside hidden id="check-offer"><h3>Publish your own GS1 QR links</h3><p>Compile up to 50 battery passports per request from CSV or JSON with ClearDPP Pro.</p>${proButton(checkout)}</aside>`;
+  return `<div id="result" role="status"></div><aside hidden id="check-offer"><h3>Publish your own GS1 QR links</h3><p>Compile up to 50 battery passports per request from CSV or JSON with ClearDPP Pro.</p>${proButton(checkout)}${wiseInvoicePanel("check")}</aside>`;
 }
 
 function bench(index: number, checkout: string, carbon: boolean, path: string) {
@@ -118,7 +132,7 @@ function bench(index: number, checkout: string, carbon: boolean, path: string) {
 <textarea id="batch-input" aria-label="Batch CSV or JSON" placeholder="model,gtin,serial,…"></textarea>
 <button id="batch-run">Verify batch →</button>
 <p id="batch-summary" role="status"></p><div id="batch-results"></div>
-<aside hidden id="batch-offer"><h3>${offer.plan}</h3><p>Collect corrections with supplier links, then publish up to 50 packs per request with hosted GS1 QR links.</p>${proButton(checkout)}</aside>
+<aside hidden id="batch-offer"><h3>${offer.plan}</h3><p>Collect corrections with supplier links, then publish up to 50 packs per request with hosted GS1 QR links.</p>${proButton(checkout)}${wiseInvoicePanel("batch")}</aside>
 </article>
 <div id="single"><div class="presets" role="group" aria-label="Load and verify a sample">${order.map((i) => `<button type="button" data-preset="${i}" aria-controls="data verification">${i === 2 ? "Load" : "Load &amp; verify"} ${i === index && diagnostic ? diagnostic.preset : presets[i]}<span>${i === 2 ? "See remediation →" : "26/26 PASS →"}</span></button>`).join("")}</div>
 <div class="grid"><article><div class="bar"><h3>Battery data</h3><button id="importBtn" class="secondary">↑ Import data</button></div>
@@ -132,8 +146,8 @@ ${path === generator ? '<button class="secondary" id="svg" disabled>Download SVG
 <details ${path === regulation ? "open" : ""}><summary>View all 26 checks</summary><div id="checks"></div></details><div id="errors" role="status"></div>
 <p>Compile to publish public fields at the QR address. Save your private access tokens after publishing. Samples are already live.</p>
 <button id="compile">Compile & publish →</button><div id="output"></div><p><a id="demo" href="${link(r)}">Open live sample ↗</a></p>
-<aside hidden id="pro-result"><h3>${offer.plan}</h3>${diagnostic ? `<p>${diagnostic.benefit}</p>` : ""}<ul>${offer.deliverables.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
-${proButton(checkout)}</aside></article></div></div>
+<aside hidden id="pro-result"><h3>${offer.plan}</h3><p id="pro-context" class="pro-context" hidden></p>${diagnostic ? `<p>${diagnostic.benefit}</p>` : ""}<ul>${offer.deliverables.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
+${proButton(checkout)}${wiseInvoicePanel("result")}</aside></article></div></div>
 <script type="application/json" id="samples">${JSON.stringify(samples)}</script></section>`;
 }
 const anchor = `<section class="note"><h2>What changes on 18 February 2027?</h2><p>Under <a href="https://eur-lex.europa.eu/eli/reg/2023/1542/oj/eng">Regulation (EU) 2023/1542, Article 77 and Annex XIII</a>, every EV and LMT battery placed on the market or put into service from this date needs a passport. That includes e-bikes and e-scooters with no kWh minimum. Industrial batteries qualify above 2 kWh. Exactly 2 kWh falls outside this threshold.</p><p>Prepare identifiers and supplier evidence before import. The <a href="https://single-market-economy.ec.europa.eu/single-market/digital-product-passport_en">European Commission timeline</a> lists 20 July 2026 as the EU DPP Registry operational date. Review filing arrangements under <a href="https://eur-lex.europa.eu/eli/reg_impl/2026/1778/oj/eng">Regulation (EU) 2026/1778</a> against the current filing interface. A successful check does not guarantee customs release.</p></section>`;
@@ -169,7 +183,7 @@ export function page(path: string, checkout: string, polar: boolean) {
 <li>Print the returned SVG QR. Hosted resolvers at <code>/01/:gtin/21/:serial</code> serve the public passport while restricted tiers require access tokens.</li></ol>
 <a href="/docs">Read integration docs ↗</a></article>${anchor}`;
   else if (path === "/pricing")
-    body = `<div class="grid"><article><h2>Free</h2><h3>$0 / month</h3><p>2 published passports per month per network, unlimited checks, live GS1 checker, supplier links and 2 AI attempts.</p><a href="/#workbench">Start compiling →</a></article><article><h2>ClearDPP Pro</h2><h3>$99 / month</h3><p>Unlimited passports with hosted GS1 resolution, CSV and JSON bulk publishing, 100 AI extractions per month and unlimited MCP compilations.</p><a class="btn upgrade" href="${esc(checkout)}">${polar ? "Subscribe with Polar ↗" : "Request activation ↗"}</a></article></div><article><h3>${polar ? "Polar license" : "Pro access key"}</h3><input id="key" type="password" placeholder="Key for this browser tab"><button id="activate">Validate key</button><p id="message"></p></article>`;
+    body = `<div class="grid"><article><h2>Free</h2><h3>$0 / month</h3><p>2 published passports per month per network, unlimited checks, live GS1 checker, supplier links and 2 AI attempts.</p><a href="/#workbench">Start compiling →</a></article><article><h2>ClearDPP Pro</h2><h3>$99 / month</h3><p>Unlimited passports with hosted GS1 resolution, CSV and JSON bulk publishing, 100 AI extractions per month and unlimited MCP compilations.</p><a class="btn upgrade" data-polar-checkout="1" data-upgrade-tier="pro" data-upgrade-cta="pricing_pro" href="${esc(checkout?.trim() || "/pricing")}">${polar ? "Subscribe with Polar ↗" : "Request activation ↗"}</a>${wiseInvoicePanel("pricing")}</article></div><article id="license-activation"><h3>${polar ? "Polar license" : "Pro access key"}</h3><input id="key" type="password" placeholder="Key for this browser tab"><button id="activate">Validate key</button><p id="message"></p></article>`;
   else if (path === "/docs")
     body = `<article><h2>From pack data to QR</h2><p>Use the <a href="/template.csv">CSV template</a> with GTIN and CN stored as text. POST 1–25 rows to /api/v1/batch-verify as text/csv with headers or an application/json array for a summary and ordered results without publication. POST a JSON row to /api/verify for a preview or /api/compile to publish. Pro accepts up to 50 records in a rows array. Send a Pro key as a Bearer token.</p><p>Scan the <a href="${link(samples[0])}">Berlin demo</a> or request application/ld+json. Add ?tier=legitimate_interest or ?tier=authority and the corresponding Bearer token. Demos expose all tiers. SHA-256 covers the compact public response. The supplier hash covers the declared supplier fields.</p><p>ClearDPP uses a local W3C JSON-LD vocabulary inspired by DIN DKE SPEC 99100 and a GS1 Digital Link (ISO/IEC 18975) profile. Batched links use the ClearDPP serial-first route. Check qualifier order with external resolvers. The EU DPP Registry export is a draft, not an official schema or filing.</p><h2>MCP integration</h2><p>Connect via Streamable HTTP at ${base}/mcp. Call tools/list for schemas. Verification and compilation publishes the public tier and uses the same quota as the web app.</p></article>${anchor}`;
   else if (path === "/privacy")

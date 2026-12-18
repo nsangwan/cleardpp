@@ -1,6 +1,12 @@
 import registry from "../server.json";
 import { batchVerify } from "./batch";
+import {
+  handleConfigRequest,
+  handleIntentRequest,
+  handleLeadRequest,
+} from "./conversion";
 import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
+import { validatePolarCheckoutUrl } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { demos, samples, type Row } from "./samples";
@@ -65,6 +71,18 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     (req.method === "GET" || req.method === "HEAD")
   )
     return Response.redirect(base + path + u.search, 301);
+  if (path === "/api/v1/config") return handleConfigRequest(req, env);
+  if (path === "/api/v1/intent" || path === "/api/v1/lead") {
+    if (
+      post &&
+      req.headers.has("Origin") &&
+      req.headers.get("Origin") !== u.origin
+    )
+      return fail("Origin denied", 403);
+    return path === "/api/v1/intent"
+      ? handleIntentRequest(req, env, ctx)
+      : handleLeadRequest(req, env, ctx);
+  }
   const db = env.DPP_DO.getByName("public-registry") as unknown as {
     [K in "read" | "publish" | "invite" | "supplier" | "reserve"]: (
       ...args: Parameters<import("./workspace").DppWorkspaceDO[K]>
@@ -89,7 +107,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return fail("Method not allowed", 405);
   if (!post) {
     if (Object.hasOwn(routes, path))
-      return html(page(path, env.POLAR_CHECKOUT_URL, !!env.POLAR_BENEFIT_ID));
+      return html(
+        page(
+          path,
+          validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
+          !!env.POLAR_BENEFIT_ID,
+        ),
+      );
     if (path === "/" + key + ".txt") return send(key);
     if (path === "/robots.txt")
       return send(
@@ -179,7 +203,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   const raw = await req.text();
   if (raw.length > 500000) return fail("Input too large", 413);
   if (batch) {
-    const result = batchVerify(raw, csv, env.POLAR_CHECKOUT_URL);
+    const result = batchVerify(
+      raw,
+      csv,
+      validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
+    );
     return json(result, "error" in result ? 400 : 200);
   }
   let body: Row;
@@ -277,7 +305,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   if (path === "/mcp") {
     if (body.method === "tools/call") funnel("mcp_call");
-    return mcp(body, run, env.POLAR_CHECKOUT_URL);
+    return mcp(
+      body,
+      run,
+      validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
+    );
   }
   // Browser runs are counted when verification completes.
   if (
