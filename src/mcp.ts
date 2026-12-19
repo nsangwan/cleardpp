@@ -10,7 +10,7 @@ const schema = (properties: Row, required: string[]) => ({
 });
 const passportFieldDescriptions: Record<string, string> = {
   model: "Battery model name or commercial designation (non-empty text).",
-  gtin: "8, 12, 13, or 14-digit GS1 GTIN string including leading zeros, passing the GS1 Mod-10 check digit.",
+  gtin: "8, 12, 13, or 14-digit GS1 GTIN string including leading zeros (digits only; spaces/hyphens are normalized), passing the GS1 Mod-10 check digit.",
   serial:
     'Unique battery serial identifier (1–20 URL-safe characters matching ^[\\w.-]{1,20}$, excluding "." and ".."; demo serials are reserved).',
   batch:
@@ -134,13 +134,13 @@ export const tools = [
   {
     name: "validate_gs1_digital_link",
     description:
-      "Validate GS1 AI syntax, GTIN check digit and etched QR length.",
+      'Validate an HTTPS GS1 Digital Link URL (AI 01 GTIN check digit, AI 21 serial, optional AI 10 batch, and etched QR length). Minimal valid input: {"uri":"https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001"}.',
     inputSchema: schema(
       {
         uri: {
           type: "string",
           description:
-            "HTTPS GS1 Digital Link URL (max 256 chars, <= 120 recommended for laser etching) with AI 01 GTIN, AI 21 serial, and optional AI 10 batch, or a compressed Digital Link path without query strings or fragments. Example: https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001.",
+            "Full HTTPS GS1 Digital Link URL (no credentials, no query strings or fragments; max 256 chars, <= 120 recommended for laser etching) with /01/{GTIN}/21/{serial} (optional /10/{batch}) or a compressed GS1 Digital Link path under an HTTPS resolver domain. Example: https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001.",
           examples: [
             "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
           ],

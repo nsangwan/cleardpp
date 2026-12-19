@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { normalizeMcpArguments } from "../src/normalize";
+import {
+  normalizeGtin,
+  normalizeMcpArguments,
+  normalizeResolverUri,
+} from "../src/normalize";
 
 const gs1 = "validate_gs1_digital_link";
 const scope = "check_battery_passport_scope";
@@ -14,11 +18,106 @@ it.each([
   "gs1_uri",
   "gs1Uri",
   "gs1_digital_link",
+  "gs1DigitalLink",
   "digital_link_uri",
+  "digitalLinkUri",
+  "resolverUrl",
+  "resolver_url",
+  "resolver",
+  "resolverDomain",
+  "resolver_domain",
+  "domain",
 ])("trims %s", (key) => {
   expect(
     normalizeMcpArguments(gs1, { [key]: " https://example.org " }),
   ).toEqual({ uri: "https://example.org" });
+});
+
+it.each([
+  ["id.gs1.org", "https://id.gs1.org"],
+  [
+    "  dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001  ",
+    "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+  [
+    "HTTPS://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+    "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+])("normalizes safe bare resolver or uppercase scheme %s", (input, expected) => {
+  expect(normalizeResolverUri(input)).toBe(expected);
+});
+
+it.each([
+  "http://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  "javascript:alert(1)",
+  "data:text/plain,hello",
+  "https://user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  "user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  "localhost/01/04260731420010/21/EBIKE-2027-001",
+  "127.0.0.1/01/04260731420010/21/EBIKE-2027-001",
+  "10.0.0.1/01/04260731420010/21/EBIKE-2027-001",
+  "192.168.1.1/01/04260731420010/21/EBIKE-2027-001",
+  "[::1]/01/04260731420010/21/EBIKE-2027-001",
+  "/01/04260731420010/21/EBIKE-2027-001",
+  "",
+])("does not upgrade unsafe or non-public resolver %j", (input) => {
+  expect(normalizeResolverUri(input)).toBe(input.trim());
+});
+
+it("composes resolver domain with gtin/serial/batch when provided separately", () => {
+  expect(
+    normalizeMcpArguments(gs1, {
+      resolverDomain: "dpp.pistacks.com",
+      product_gtin: "0426-0731-4200-10",
+      serial_number: " EBIKE-2027-001 ",
+      lot: "LOT-1",
+    }),
+  ).toEqual({
+    uri: "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001/10/LOT-1",
+  });
+  // Does not compose if scheme is http://
+  expect(
+    normalizeMcpArguments(gs1, {
+      resolverUrl: "http://dpp.pistacks.com",
+      gtin: "04260731420010",
+      serial: "EBIKE-2027-001",
+    }),
+  ).toEqual({ uri: "http://dpp.pistacks.com" });
+});
+
+it("normalizes GTIN whitespace/hyphens and product_gtin aliases without weakening validation", () => {
+  expect(normalizeGtin(" 0426-0731 4200-10 ")).toBe("04260731420010");
+  expect(normalizeGtin("0426-ABCD-0010")).toBe("0426-ABCD-0010");
+  expect(
+    normalizeMcpArguments(compile, {
+      product_gtin: "0426 0731 4200 10",
+      serial_number: " EBIKE-2027-001 ",
+    }),
+  ).toMatchObject({
+    row: { gtin: "04260731420010", serial: "EBIKE-2027-001" },
+  });
+});
+
+it("strips prototype-pollution keys across all MCP tools", () => {
+  const payload =
+    '{"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}},"prototype":{"x":1},"gtin":"04260731420010"}';
+  const compiled = normalizeMcpArguments(compile, payload) as {
+    row: Record<string, unknown>;
+  };
+  expect(compiled.row.gtin).toBe("04260731420010");
+  expect(Object.hasOwn(compiled.row, "__proto__")).toBe(false);
+  expect(Object.hasOwn(compiled.row, "constructor")).toBe(false);
+  expect(Object.hasOwn(compiled.row, "prototype")).toBe(false);
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+  const scoped = normalizeMcpArguments(
+    scope,
+    '{"__proto__":{"polluted":"yes"},"battery_category":"ev","kwh":"3"}',
+  ) as Record<string, unknown>;
+  expect(Object.hasOwn(scoped, "__proto__")).toBe(false);
+  expect(scoped.batteryCategory).toBe("EV");
+  expect(scoped.ratedEnergyKwh).toBe(3);
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 });
 
 it("uses the first nonblank string in URI priority order", () => {

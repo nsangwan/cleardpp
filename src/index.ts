@@ -11,6 +11,7 @@ import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { demos, samples, type Row } from "./samples";
 import { mcp, serverInfo, versions } from "./mcp";
+import { normalizeMcpArguments } from "./normalize";
 import { extract } from "./extract";
 import { page, passport, badge, routes } from "./pages";
 export { DppWorkspaceDO } from "./workspace";
@@ -317,8 +318,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     (path === "/api/compile" || path === "/api/check-url")
   )
     funnel("real_run");
-  if (path === "/api/check-url") return run(1, body);
-  if (path === "/api/verify" || path === "/api/compile") return run(0, body);
+  if (path === "/api/check-url")
+    return run(1, normalizeMcpArguments("validate_gs1_digital_link", body) ?? {});
+  if (path === "/api/verify" || path === "/api/compile")
+    return run(
+      0,
+      normalizeMcpArguments("verify_and_compile_battery_passport", body) ?? body,
+    );
   if (path === "/api/license")
     return json({ pro: await licensed(env, bearer) });
   if (path === "/api/invite") {

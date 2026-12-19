@@ -464,19 +464,108 @@ tools.forEach((t, i) =>
 const callTool = async (name: string, args: unknown) =>
   (await rpc("tools/call", { name, arguments: args })).result;
 
-it.each(["url", "digital_link", "gs1Uri"])(
-  "MCP validates a trimmed %s",
-  async (key) => {
-    const result = await callTool(
-      "validate_gs1_digital_link",
-      JSON.stringify({ uri: " ", [key]: " " + link(r) + " " }),
-    );
-    expect(result).toMatchObject({
-      isError: false,
-      structuredContent: { valid: true },
-    });
-  },
-);
+it.each([
+  "url",
+  "digital_link",
+  "gs1Uri",
+  "gs1DigitalLink",
+  "resolverUrl",
+  "resolver_url",
+  "resolver",
+  "resolverDomain",
+  "domain",
+])("MCP validates a trimmed %s", async (key) => {
+  const result = await callTool(
+    "validate_gs1_digital_link",
+    JSON.stringify({ uri: " ", [key]: " " + link(r) + " " }),
+  );
+  expect(result).toMatchObject({
+    isError: false,
+    structuredContent: { valid: true },
+  });
+});
+
+it("MCP normalizes bare public resolver domain/path for validate_gs1_digital_link", async () => {
+  const bare = link(r).replace(/^https:\/\//, "");
+  const result = await callTool("validate_gs1_digital_link", {
+    resolver_url: bare,
+  });
+  expect(result).toMatchObject({
+    isError: false,
+    structuredContent: { valid: true, gtin: r.gtin, serial: r.serial },
+  });
+});
+
+it.each([
+  "http://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  "https://user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  "user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  "javascript:alert(1)",
+  "data:text/plain,hi",
+  "https://localhost/01/04260731420010/21/EBIKE-2027-001",
+  "localhost/01/04260731420010/21/EBIKE-2027-001",
+  "https://127.0.0.1/01/04260731420010/21/EBIKE-2027-001",
+  "127.0.0.1/01/04260731420010/21/EBIKE-2027-001",
+  "https://192.168.1.10/01/04260731420010/21/EBIKE-2027-001",
+  "https://10.0.0.5/01/04260731420010/21/EBIKE-2027-001",
+  "https://[::1]/01/04260731420010/21/EBIKE-2027-001",
+])("MCP strictly rejects unsafe resolver %s with DPP-05", async (badUri) => {
+  const result = await callTool("validate_gs1_digital_link", { uri: badUri });
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent.valid).toBe(false);
+  expect(result.structuredContent.errors).toContain(
+    "Use an HTTPS resolver without credentials.",
+  );
+});
+
+it("MCP normalizes GTIN hyphens/spaces and product_gtin alias while preserving DPP-01/DPP-02", async () => {
+  const { gtin, ...rest } = r;
+  const formatted = `${gtin.slice(0, 4)}-${gtin.slice(4, 8)} ${gtin.slice(8)}`;
+  const ok = await callTool("verify_and_compile_battery_passport", {
+    ...rest,
+    product_gtin: formatted,
+  });
+  expect(ok.isError).toBe(false);
+  expect(ok.structuredContent.qrSvg).toEqual(compile(r).qrSvg);
+
+  const badLen = await callTool("verify_and_compile_battery_passport", {
+    ...rest,
+    product_gtin: "123-456-789",
+  });
+  expect(badLen.isError).toBe(true);
+  expect(badLen.structuredContent.checks[0]).toMatchObject({
+    id: "DPP-01",
+    status: "fail",
+  });
+
+  const badCheck = await callTool("verify_and_compile_battery_passport", {
+    ...rest,
+    product_gtin: "0426-0731-4200-15",
+  });
+  expect(badCheck.isError).toBe(true);
+  expect(badCheck.structuredContent.checks[1]).toMatchObject({
+    id: "DPP-02",
+    status: "fail",
+  });
+});
+
+it("/api/check-url normalizes resolver_url alias and bare domain while rejecting http://", async () => {
+  const bare = link(r).replace(/^https:\/\//, "");
+  const ok = await (
+    await post("/api/check-url", { resolver_url: bare })
+  ).json<Row>();
+  expect(ok.valid).toBe(true);
+
+  const bad = await (
+    await post("/api/check-url", { uri: "http://" + bare })
+  ).json<Row>();
+  expect(bad.valid).toBe(false);
+  expect(bad.errors).toContain("Use an HTTPS resolver without credentials.");
+
+  const empty = await (await post("/api/check-url", { uri: "" })).json<Row>();
+  expect(empty.valid).toBe(false);
+  expect(empty.errors).toContain("Use an HTTPS resolver without credentials.");
+});
 
 it.each([undefined, {}, { uri: "" }, { url: "  ", uri: 123 }])(
   "MCP reports missing uri for %j",
