@@ -10,7 +10,7 @@ import { validatePolarCheckoutUrl } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { demos, samples, type Row } from "./samples";
-import { mcp, serverInfo, versions } from "./mcp";
+import { mcp, serverCard, serverInfo, versions } from "./mcp";
 import { normalizeMcpArguments } from "./normalize";
 import { extract } from "./extract";
 import { page, passport, badge, routes } from "./pages";
@@ -104,6 +104,27 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     });
   if (req.method === "GET" && path === "/mcp")
     return fail("POST required", 405);
+  if (
+    path === "/.well-known/mcp/server-card.json" &&
+    (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS")
+  ) {
+    const headers = {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "public, max-age=1800",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Headers":
+        "Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version",
+    };
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    if (req.method === "HEAD") return new Response(null, { status: 200, headers });
+    return new Response(
+      JSON.stringify(
+        serverCard(validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? ""),
+      ),
+      { status: 200, headers },
+    );
+  }
   if (!post && req.method !== "GET" && req.method !== "HEAD")
     return fail("Method not allowed", 405);
   if (!post) {
@@ -131,15 +152,33 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "</urlset>",
         "application/xml",
       );
-    if (path === "/llms.txt")
+    if (path === "/llms.txt") {
+      const checkoutUrl =
+        validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? base + "/pricing";
       return send(
-        "# ClearDPP\nEU Battery Passport Edition · Article 77 from 18 February 2027\nMCP: " +
-          base +
-          "/mcp\n" +
-          Object.entries(routes)
-            .map(([p, t]) => "- [" + t + "](" + base + p + ")")
-            .join("\n"),
+        [
+          "# ClearDPP",
+          "EU Battery Passport Edition · Article 77 from 18 February 2027",
+          "",
+          "## MCP & Discovery",
+          "- MCP Endpoint (Streamable HTTP): " + base + "/mcp",
+          "- MCP Server Card: " + base + "/.well-known/mcp/server-card.json",
+          "- MCP Manifest: " + base + "/.well-known/mcp.json",
+          "",
+          "## Pricing & Upgrade",
+          "- ClearDPP Pro ($99/mo) Polar Checkout: " + checkoutUrl,
+          "- Wise B2B Invoice (EUR, GBP, USD, CAD): " +
+            base +
+            "/pricing#pricing-wise-panel",
+          "- Pricing & License Activation: " + base + "/pricing",
+          "",
+          "## Pages",
+          ...Object.entries(routes).map(
+            ([p, t]) => "- [" + t + "](" + base + p + ")",
+          ),
+        ].join("\n"),
       );
+    }
     if (path === "/.well-known/mcp.json")
       return json({
         ...serverInfo,

@@ -2,13 +2,76 @@ import type { Row } from "./samples";
 
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const PRESERVED_SNAKE_KEYS = new Set(["legitimate_interest"]);
+const MAX_UNPACK_BYTES = 262_144;
+const MAX_UNWRAP_DEPTH = 4;
+const MAX_WALK_DEPTH = 12;
+const MAX_WALK_NODES = 2000;
+
+const ENVELOPE_KEYS = [
+  "arguments",
+  "input",
+  "payload",
+  "data",
+  "params",
+] as const;
+
+const DIRECT_TOOL_KEYS = new Set([
+  "uri",
+  "url",
+  "link",
+  "digital_link",
+  "digitalLink",
+  "gs1_uri",
+  "gs1Uri",
+  "gs1_digital_link",
+  "gs1DigitalLink",
+  "digital_link_uri",
+  "digitalLinkUri",
+  "resolverUrl",
+  "resolver_url",
+  "resolver",
+  "resolverDomain",
+  "resolver_domain",
+  "domain",
+  "gtin",
+  "product_gtin",
+  "productGtin",
+  "serial",
+  "serial_number",
+  "serialNumber",
+  "batteryCategory",
+  "battery_category",
+  "category",
+  "ratedEnergyKwh",
+  "rated_energy_kwh",
+  "energy_kwh",
+  "kwh",
+  "rows",
+  "row",
+  "passport",
+  "passports",
+  "record",
+  "records",
+  "battery",
+]);
 
 function unpack(value: unknown): unknown {
-  if (typeof value === "string" && /^\s*[\[{]/.test(value)) {
-    try {
-      return JSON.parse(value);
-    } catch {
-      // Leave malformed input for the usual shape checks.
+  if (
+    typeof value === "string" &&
+    value.length <= MAX_UNPACK_BYTES &&
+    /^\s*[\[{"']/.test(value)
+  ) {
+    const trimmed = value.trim();
+    if (
+      trimmed.startsWith("{") ||
+      trimmed.startsWith("[") ||
+      (trimmed.startsWith('"') && trimmed.endsWith('"'))
+    ) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        // Leave malformed input for the usual shape checks.
+      }
     }
   }
   return value;
@@ -19,22 +82,70 @@ function isObject(value: unknown): value is Row {
 }
 
 function own(obj: Row, key: string): unknown {
-  return Object.hasOwn(obj, key) ? obj[key] : undefined;
+  return !DANGEROUS_KEYS.has(key) && Object.hasOwn(obj, key)
+    ? obj[key]
+    : undefined;
 }
 
-function stripDangerous(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripDangerous);
+function unwrapEnvelope(value: unknown): unknown {
+  let current = value;
+  for (let depth = 0; depth < MAX_UNWRAP_DEPTH; depth++) {
+    const unpacked = unpack(current);
+    if (unpacked !== current) {
+      current = unpacked;
+      continue;
+    }
+    if (!isObject(current)) break;
+    const hasDirectKey = Object.keys(current).some((k) =>
+      DIRECT_TOOL_KEYS.has(k),
+    );
+    if (hasDirectKey) break;
+    let unwrapped: unknown = undefined;
+    for (const key of ENVELOPE_KEYS) {
+      const candidate = own(current, key);
+      if (
+        isObject(candidate) ||
+        Array.isArray(candidate) ||
+        (typeof candidate === "string" && candidate.trim())
+      ) {
+        unwrapped = candidate;
+        break;
+      }
+    }
+    if (unwrapped === undefined) break;
+    current = unwrapped;
+  }
+  return current;
+}
+
+function stripDangerous(
+  value: unknown,
+  depth = 0,
+  budget = { remaining: MAX_WALK_NODES },
+): unknown {
+  if (depth > MAX_WALK_DEPTH || budget.remaining <= 0) return undefined;
+  budget.remaining--;
+  if (Array.isArray(value))
+    return value.map((item) => stripDangerous(item, depth + 1, budget));
   if (!isObject(value)) return value;
   const entries: [string, unknown][] = [];
   for (const [key, field] of Object.entries(value)) {
     if (DANGEROUS_KEYS.has(key)) continue;
-    entries.push([key, stripDangerous(field)]);
+    if (budget.remaining <= 0) break;
+    entries.push([key, stripDangerous(field, depth + 1, budget)]);
   }
   return Object.fromEntries(entries);
 }
 
-function camelize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(camelize);
+function camelize(
+  value: unknown,
+  depth = 0,
+  budget = { remaining: MAX_WALK_NODES },
+): unknown {
+  if (depth > MAX_WALK_DEPTH || budget.remaining <= 0) return undefined;
+  budget.remaining--;
+  if (Array.isArray(value))
+    return value.map((item) => camelize(item, depth + 1, budget));
   if (!isObject(value)) return value;
   const entries: [string, unknown][] = [];
   for (const [key, field] of Object.entries(value)) {
@@ -44,7 +155,8 @@ function camelize(value: unknown): unknown {
       : key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
     if (DANGEROUS_KEYS.has(camel)) continue;
     if (camel !== key && Object.hasOwn(value, camel)) continue;
-    entries.push([camel, camelize(field)]);
+    if (budget.remaining <= 0) break;
+    entries.push([camel, camelize(field, depth + 1, budget)]);
   }
   return Object.fromEntries(entries);
 }
@@ -71,8 +183,31 @@ function isPublicBareHostname(hostname: string): boolean {
   );
 }
 
+function unwrapUrlFormatting(raw: string): string {
+  let s = raw.trim();
+  for (let i = 0; i < 3 && s; i++) {
+    const md =
+      /^\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)$/.exec(s);
+    if (md) {
+      s = md[1].trim();
+      continue;
+    }
+    if (
+      (s.startsWith("`") && s.endsWith("`") && s.length >= 2) ||
+      (s.startsWith("<") && s.endsWith(">") && s.length >= 2) ||
+      (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
+      (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
+    ) {
+      s = s.slice(1, -1).trim();
+      continue;
+    }
+    break;
+  }
+  return s;
+}
+
 export function normalizeResolverUri(raw: string): string {
-  const trimmed = raw.trim();
+  const trimmed = unwrapUrlFormatting(raw);
   if (!trimmed) return "";
   if (/[\s\\@]/.test(trimmed)) return trimmed;
   if (/^https:\/\//i.test(trimmed))
@@ -194,22 +329,35 @@ export function normalizeMcpArguments(
   name: string,
   input: unknown,
 ): Row | undefined {
-  const args = unpack(input);
+  const args = unwrapEnvelope(input);
   if (name === "verify_and_compile_battery_passport" && Array.isArray(args))
     return { rows: args.map(normalizePassportRow) };
+  if (name === "validate_gs1_digital_link" && typeof args === "string") {
+    const normalized = normalizeResolverUri(args);
+    return normalized ? { uri: normalized } : {};
+  }
   if (!isObject(args))
     return name === "validate_gs1_digital_link" ? {} : undefined;
 
   switch (name) {
-    case "validate_gs1_digital_link":
+    case "validate_gs1_digital_link": {
+      const hasDirectUri = uriKeys.some((k) => {
+        const value = own(args, k);
+        return typeof value === "string" && value.trim().length > 0;
+      });
+      const nestedCandidate = !hasDirectUri
+        ? unwrapEnvelope(own(args, "passport") ?? own(args, "record"))
+        : undefined;
+      const target = isObject(nestedCandidate) ? nestedCandidate : args;
       for (const key of uriKeys) {
-        const value = own(args, key);
+        const value = own(target, key);
         if (typeof value === "string" && value.trim()) {
           const normalized = normalizeResolverUri(value);
-          return { uri: maybeComposeDigitalLink(normalized, args) };
+          return { uri: maybeComposeDigitalLink(normalized, target) };
         }
       }
       return {};
+    }
     case "check_battery_passport_scope": {
       const clean = stripDangerous(args) as Row;
       const category =
@@ -250,7 +398,7 @@ export function normalizeMcpArguments(
         own(args, "record") ??
         own(args, "battery") ??
         args;
-      return { row: normalizePassportRow(unpack(row)) };
+      return { row: normalizePassportRow(unwrapEnvelope(row)) };
     }
   }
 }

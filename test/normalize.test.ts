@@ -213,3 +213,93 @@ it("prefers canonical passport wrappers over conflicting aliases", () => {
     normalizeMcpArguments(compile, { rows: [row], record: alias }),
   ).toEqual({ rows: [row] });
 });
+
+it.each([
+  [
+    "[Battery QR](https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)",
+    "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+  [
+    "[Link](dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001 \"QR\")",
+    "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+  [
+    "`https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001`",
+    "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+  [
+    "<dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001>",
+    "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+  [
+    '"https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001"',
+    "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+])("unwraps markdown/quoted safe URL %s", (input, expected) => {
+  expect(normalizeResolverUri(input)).toBe(expected);
+});
+
+it.each([
+  [
+    "[insecure](http://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)",
+    "http://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+  [
+    "[creds](https://user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)",
+    "https://user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  ],
+  [
+    "`127.0.0.1/01/04260731420010/21/EBIKE-2027-001`",
+    "127.0.0.1/01/04260731420010/21/EBIKE-2027-001",
+  ],
+  [
+    "<localhost/01/04260731420010/21/EBIKE-2027-001>",
+    "localhost/01/04260731420010/21/EBIKE-2027-001",
+  ],
+])("unwraps markdown/quoted unsafe URL without upgrading %s", (input, expected) => {
+  expect(normalizeResolverUri(input)).toBe(expected);
+});
+
+it.each(["arguments", "input", "payload", "data", "params"])(
+  "unwraps %s envelope across MCP tools",
+  (wrapper) => {
+    const target = "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001";
+    expect(
+      normalizeMcpArguments(gs1, { [wrapper]: { uri: target } }),
+    ).toEqual({ uri: target });
+    expect(
+      normalizeMcpArguments(gs1, { [wrapper]: JSON.stringify({ url: target }) }),
+    ).toEqual({ uri: target });
+    expect(
+      normalizeMcpArguments(scope, {
+        [wrapper]: { battery_category: "lmt", kwh: "0.72" },
+      }),
+    ).toMatchObject({ batteryCategory: "LMT", ratedEnergyKwh: 0.72 });
+    expect(
+      normalizeMcpArguments(compile, {
+        [wrapper]: { passport: { manufacturer_name: "A" } },
+      }),
+    ).toEqual({ row: { manufacturerName: "A" } });
+  },
+);
+
+it("accepts bare string and passport-wrapped URI for validate_gs1_digital_link", () => {
+  const target = "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001";
+  expect(normalizeMcpArguments(gs1, target)).toEqual({ uri: target });
+  expect(
+    normalizeMcpArguments(gs1, { passport: { gs1DigitalLink: target } }),
+  ).toEqual({ uri: target });
+  expect(
+    normalizeMcpArguments(gs1, {
+      passport: JSON.stringify({ gs1_digital_link: target }),
+    }),
+  ).toEqual({ uri: target });
+});
+
+it("bounds deep nesting without stack overflow or prototype pollution", () => {
+  let deep: Record<string, unknown> = { manufacturer_name: "Deep" };
+  for (let i = 0; i < 40; i++) deep = { nested: deep };
+  const result = normalizeMcpArguments(compile, deep);
+  expect(result).toBeDefined();
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+});

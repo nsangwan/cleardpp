@@ -867,3 +867,114 @@ it.each([
     expect(offer).toContain("$99/mo");
   }
 });
+
+it("serves GET, HEAD and OPTIONS /.well-known/mcp/server-card.json with CORS and validated Polar checkout", async () => {
+  const res = await get("/.well-known/mcp/server-card.json");
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toContain("application/json");
+  expect(res.headers.get("access-control-allow-origin")).toBe("*");
+  const card = await res.json<Row>();
+  expect(card).toMatchObject({
+    serverInfo: {
+      name: registry.name,
+      title: registry.title,
+      version: registry.version,
+      websiteUrl: origin,
+    },
+    mcpEndpoint: origin + "/mcp",
+    transport: {
+      type: "streamable-http",
+      endpoint: origin + "/mcp",
+    },
+    discovery: {
+      mcpManifest: origin + "/.well-known/mcp.json",
+      serverCard: origin + "/.well-known/mcp/server-card.json",
+      llmsTxt: origin + "/llms.txt",
+    },
+    pricing: {
+      proPlan: "ClearDPP Pro ($99/mo)",
+      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      pricingUrl: origin + "/pricing",
+      wiseInvoiceUrl: origin + "/pricing#pricing-wise-panel",
+    },
+  });
+  expect(card.tools).toHaveLength(3);
+
+  const head = await exports.default.fetch(
+    "https://unit.test/.well-known/mcp/server-card.json",
+    { method: "HEAD" },
+  );
+  expect(head.status).toBe(200);
+  expect(head.headers.get("content-type")).toContain("application/json");
+  expect(head.headers.get("access-control-allow-origin")).toBe("*");
+  expect(await head.text()).toBe("");
+
+  const options = await exports.default.fetch(
+    "https://unit.test/.well-known/mcp/server-card.json",
+    { method: "OPTIONS" },
+  );
+  expect(options.status).toBe(204);
+  expect(options.headers.get("access-control-allow-origin")).toBe("*");
+});
+
+it("/llms.txt surfaces MCP endpoint, server-card, Polar checkout and Wise B2B invoice URLs", async () => {
+  const text = await (await get("/llms.txt")).text();
+  expect(text).toContain(origin + "/mcp");
+  expect(text).toContain(origin + "/.well-known/mcp/server-card.json");
+  expect(text).toContain(env.POLAR_CHECKOUT_URL);
+  expect(text).toContain(origin + "/pricing#pricing-wise-panel");
+});
+
+it.each([
+  { input: { uri: link(r) } },
+  { payload: JSON.stringify({ url: `[QR](${link(r)})` }) },
+  { arguments: { digital_link: "`" + link(r).replace(/^https:\/\//, "") + "`" } },
+  { passport: { gs1DigitalLink: `<${link(r)}>` } },
+  link(r),
+])(
+  "MCP validate_gs1_digital_link recovers wrapped/markdown valid caller %j",
+  async (args) => {
+    const result = await callTool("validate_gs1_digital_link", args);
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({
+      valid: true,
+      gtin: r.gtin,
+      serial: r.serial,
+      proUpgrade: {
+        checkoutUrl: env.POLAR_CHECKOUT_URL,
+      },
+    });
+  },
+);
+
+it.each([
+  { input: { uri: "[bad](http://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)" } },
+  { payload: { url: "[creds](https://user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)" } },
+  { arguments: { uri: "`127.0.0.1/01/04260731420010/21/EBIKE-2027-001`" } },
+  { uri: "<https://10.0.0.1/01/04260731420010/21/EBIKE-2027-001>" },
+  { uri: "[local](https://[::1]/01/04260731420010/21/EBIKE-2027-001)" },
+])(
+  "MCP validate_gs1_digital_link still rejects unsafe wrapped/markdown URI %j with DPP-05",
+  async (args) => {
+    const result = await callTool("validate_gs1_digital_link", args);
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.valid).toBe(false);
+    expect(result.structuredContent.errors).toContain(
+      "Use an HTTPS resolver without credentials.",
+    );
+    expect(result.structuredContent.proUpgrade.checkoutUrl).toBe(
+      env.POLAR_CHECKOUT_URL,
+    );
+  },
+);
+
+it("tools/list descriptions include copy-pasteable valid examples that pass on first try", async () => {
+  const { tools: listed } = (await rpc("tools/list")).result;
+  for (const tool of listed) {
+    const match = /(?:input|example):\s*(\{.*\})\.?$/i.exec(tool.description);
+    expect(match, tool.name).toBeTruthy();
+    const exampleArgs = JSON.parse(match![1]);
+    const result = await callTool(tool.name, exampleArgs);
+    expect(result.isError, tool.name).toBe(false);
+  }
+});

@@ -1,4 +1,5 @@
 import registry from "../server.json";
+import { base } from "./compiler";
 import { normalizeMcpArguments } from "./normalize";
 import { proUpgrade } from "./pro";
 import { samples, type Row } from "./samples";
@@ -116,7 +117,8 @@ export const tools = [
   {
     name: "verify_and_compile_battery_passport",
     description:
-      "Verify 26 checks and publish a public passport. Returns private tier tokens, JSON-LD, registry draft and SVG. Obtain consent first.",
+      "Verify 26 EU Battery Regulation checks and publish a public passport. Returns private tier tokens, JSON-LD, registry draft and SVG. Obtain consent first. Omit gs1DigitalLink to auto-generate the canonical https://dpp.pistacks.com/01/{gtin}/21/{serial} URL, and use HTTPS URLs without credentials. Valid example: " +
+      JSON.stringify(samples[0]),
     inputSchema: schema(
       Object.fromEntries(
         Object.entries(samples[0]).map(([k, v]) => [
@@ -152,7 +154,7 @@ export const tools = [
   {
     name: "check_battery_passport_scope",
     description:
-      "Check Article 77 scope from 18 February 2027 and map chemistry to CN.",
+      'Check Article 77 scope from 18 February 2027 and map chemistry to CN. Valid example: {"batteryCategory":"LMT","ratedEnergyKwh":0.72,"chemistry":"LFP"}.',
     inputSchema: schema(
       {
         batteryCategory: {
@@ -185,6 +187,47 @@ export const tools = [
 }));
 export const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
 export const serverInfo = { name: "cleardpp", version: registry.version };
+export function serverCard(checkout?: string) {
+  const checkoutUrl = checkout?.trim() || base + "/pricing";
+  return {
+    serverInfo: {
+      name: registry.name,
+      title: registry.title,
+      version: registry.version,
+      description: registry.description,
+      websiteUrl: registry.websiteUrl,
+      icons: registry.icons,
+    },
+    mcpEndpoint: base + "/mcp",
+    transport: {
+      type: "streamable-http",
+      endpoint: base + "/mcp",
+    },
+    capabilities: {
+      tools: {
+        listChanged: false,
+      },
+    },
+    authentication: {
+      type: "none",
+      documentation: base + "/docs",
+    },
+    discovery: {
+      mcpManifest: base + "/.well-known/mcp.json",
+      serverCard: base + "/.well-known/mcp/server-card.json",
+      llmsTxt: base + "/llms.txt",
+    },
+    pricing: {
+      freeTier:
+        "Unlimited 26-rule EU Battery Passport checks, GS1 Digital Link validations & Article 77 scope checks; 2 free published passports/month",
+      proPlan: "ClearDPP Pro ($99/mo)",
+      checkoutUrl,
+      pricingUrl: base + "/pricing",
+      wiseInvoiceUrl: base + "/pricing#pricing-wise-panel",
+    },
+    tools,
+  };
+}
 export async function mcp(
   body: Row,
   call: (i: number, args: Row) => Promise<Response>,
