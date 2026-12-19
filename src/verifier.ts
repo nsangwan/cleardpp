@@ -15,7 +15,10 @@ export function mod10(g: string) {
 const safe = (s: string) =>
   typeof s === "string" && /^[\w.-]{1,20}$/.test(s) && s !== "." && s !== "..";
 const isPrivateOrLocalHost = (hostname: string) => {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const h = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (
     !h ||
     h === "localhost" ||
@@ -29,9 +32,9 @@ const isPrivateOrLocalHost = (hostname: string) => {
     return (
       h === "::" ||
       h === "::1" ||
-      h.startsWith("fe80:") ||
-      h.startsWith("fc") ||
-      h.startsWith("fd") ||
+      /^fe[89ab][0-9a-f]:/.test(h) ||
+      /^f[cd][0-9a-f]{2}:/.test(h) ||
+      h.startsWith("ff") ||
       h.startsWith("::ffff:")
     );
   }
@@ -46,7 +49,8 @@ const isPrivateOrLocalHost = (hostname: string) => {
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
+      (a === 192 && b === 168) ||
+      a >= 224
     );
   }
   return false;
@@ -59,6 +63,7 @@ const https = (s: string) => {
       /^https:\/\//.test(s) &&
       !u.username &&
       !u.password &&
+      !/^https:\/\/[^/]*@/.test(s) &&
       !/[\s\\]/.test(s) &&
       !isPrivateOrLocalHost(u.hostname)
     );

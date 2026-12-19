@@ -169,6 +169,7 @@ function maybeComposeDigitalLink(uri: string, args: Row): string {
   } catch {
     return uri;
   }
+  if (u.username || u.password || /^https?:\/\/[^/]*@/.test(uri)) return uri;
   if ((u.pathname && u.pathname !== "/") || u.search || u.hash) return uri;
   const gtinRaw =
     own(args, "gtin") ?? own(args, "product_gtin") ?? own(args, "productGtin");

@@ -75,7 +75,7 @@ it("composes resolver domain with gtin/serial/batch when provided separately", (
   ).toEqual({
     uri: "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001/10/LOT-1",
   });
-  // Does not compose if scheme is http://
+  // Does not compose if scheme is http:// or if userinfo/@ authority is present
   expect(
     normalizeMcpArguments(gs1, {
       resolverUrl: "http://dpp.pistacks.com",
@@ -83,6 +83,20 @@ it("composes resolver domain with gtin/serial/batch when provided separately", (
       serial: "EBIKE-2027-001",
     }),
   ).toEqual({ uri: "http://dpp.pistacks.com" });
+  expect(
+    normalizeMcpArguments(gs1, {
+      resolverUrl: "https://user:pass@dpp.pistacks.com",
+      gtin: "04260731420010",
+      serial: "EBIKE-2027-001",
+    }),
+  ).toEqual({ uri: "https://user:pass@dpp.pistacks.com" });
+  expect(
+    normalizeMcpArguments(gs1, {
+      resolverUrl: "https://@dpp.pistacks.com",
+      gtin: "04260731420010",
+      serial: "EBIKE-2027-001",
+    }),
+  ).toEqual({ uri: "https://@dpp.pistacks.com" });
 });
 
 it("normalizes GTIN whitespace/hyphens and product_gtin aliases without weakening validation", () => {

@@ -499,16 +499,27 @@ it("MCP normalizes bare public resolver domain/path for validate_gs1_digital_lin
 it.each([
   "http://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
   "https://user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+  "https://@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
   "user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
   "javascript:alert(1)",
   "data:text/plain,hi",
   "https://localhost/01/04260731420010/21/EBIKE-2027-001",
+  "https://localhost./01/04260731420010/21/EBIKE-2027-001",
+  "https://app.localhost./01/04260731420010/21/EBIKE-2027-001",
+  "https://svc.local./01/04260731420010/21/EBIKE-2027-001",
+  "https://svc.internal./01/04260731420010/21/EBIKE-2027-001",
+  "https://router.home.arpa./01/04260731420010/21/EBIKE-2027-001",
   "localhost/01/04260731420010/21/EBIKE-2027-001",
   "https://127.0.0.1/01/04260731420010/21/EBIKE-2027-001",
   "127.0.0.1/01/04260731420010/21/EBIKE-2027-001",
   "https://192.168.1.10/01/04260731420010/21/EBIKE-2027-001",
   "https://10.0.0.5/01/04260731420010/21/EBIKE-2027-001",
+  "https://224.0.0.1/01/04260731420010/21/EBIKE-2027-001",
+  "https://255.255.255.255/01/04260731420010/21/EBIKE-2027-001",
   "https://[::1]/01/04260731420010/21/EBIKE-2027-001",
+  "https://[fe90::1]/01/04260731420010/21/EBIKE-2027-001",
+  "https://[fc12::1]/01/04260731420010/21/EBIKE-2027-001",
+  "https://[ff02::1]/01/04260731420010/21/EBIKE-2027-001",
 ])("MCP strictly rejects unsafe resolver %s with DPP-05", async (badUri) => {
   const result = await callTool("validate_gs1_digital_link", { uri: badUri });
   expect(result.isError).toBe(true);
@@ -516,6 +527,38 @@ it.each([
   expect(result.structuredContent.errors).toContain(
     "Use an HTTPS resolver without credentials.",
   );
+});
+
+it("MCP does not strip userinfo when composing resolverUrl + gtin + serial", async () => {
+  for (const resolverUrl of [
+    "https://user:pass@dpp.pistacks.com",
+    "https://@dpp.pistacks.com",
+  ]) {
+    const result = await callTool("validate_gs1_digital_link", {
+      resolverUrl,
+      gtin: r.gtin,
+      serial: r.serial,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.errors).toContain(
+      "Use an HTTPS resolver without credentials.",
+    );
+  }
+});
+
+it("allows @ in HTTPS disassemblyManualUrl path while rejecting @ in authority", () => {
+  expect(
+    verify({
+      ...r,
+      disassemblyManualUrl: "https://example.org/@manuals/battery",
+    }).valid,
+  ).toBe(true);
+  expect(
+    verify({
+      ...r,
+      disassemblyManualUrl: "https://@example.org/manuals/battery",
+    }).valid,
+  ).toBe(false);
 });
 
 it("MCP normalizes GTIN hyphens/spaces and product_gtin alias while preserving DPP-01/DPP-02", async () => {
