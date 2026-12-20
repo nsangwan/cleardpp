@@ -134,10 +134,16 @@ it("strips prototype-pollution keys across all MCP tools", () => {
   expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 });
 
-it("uses the first nonblank string in URI priority order", () => {
+it("rejects conflicting URI strings and accepts equivalent links", () => {
   expect(
     normalizeMcpArguments(gs1, { link: "third", url: "second", uri: "first" }),
-  ).toEqual({ uri: "first" });
+  ).toEqual({});
+  expect(
+    normalizeMcpArguments(gs1, {
+      uri: "id.gs1.org",
+      url: "https://id.gs1.org",
+    }),
+  ).toEqual({ uri: "https://id.gs1.org" });
   expect(
     normalizeMcpArguments(gs1, { uri: " ", url: 3, link: "third" }),
   ).toEqual({ uri: "third" });

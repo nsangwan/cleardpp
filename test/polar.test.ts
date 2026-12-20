@@ -65,26 +65,56 @@ it("accepts raw Polar and whsec_ keys on byte-exact UTF-8 payloads", async () =>
     expect((await send(body, signed(body), config)).status).toBe(200);
   }
 });
+async function deliverGrant(
+  license: string,
+  second: number | string,
+  revoked: boolean,
+  org: string = env.POLAR_ORGANIZATION_ID,
+) {
+  const body = JSON.stringify({
+    type: revoked ? "benefit_grant.revoked" : "benefit_grant.created",
+    timestamp:
+      typeof second === "string"
+        ? second
+        : new Date(second * 1000).toISOString(),
+    data: {
+      benefit_id: env.POLAR_BENEFIT_ID,
+      benefit: { organization_id: org },
+      properties: { license_key_id: license },
+      is_granted: !revoked,
+      is_revoked: revoked,
+    },
+  });
+  expect((await send(body, signed(body))).status).toBe(200);
+}
+
+it.each([true, false])(
+  "orders sub-millisecond grants and exact ties (revocation first %s)",
+  async (revocationFirst) => {
+    const licenses = env.DPP_DO.getByName("polar-licenses");
+    for (const [early, late, tied] of [
+      ["00:00:00.000100Z", "00:00:00.000900Z", false],
+      ["00:00:00.123456788Z", "00:00:00.123456789Z", false],
+      ["00:00:00.000100Z", "01:00:00.000100000+01:00", true],
+    ] as const) {
+      const id = String(revocationFirst) + late;
+      for (const revoked of [revocationFirst, !revocationFirst]) {
+        await deliverGrant(
+          id,
+          "2026-01-01T" + (revoked ? early : late),
+          revoked,
+        );
+        expect(await licenses.revoked(id)).toBe(
+          revoked === revocationFirst ? revoked : tied,
+        );
+      }
+    }
+  },
+);
+
 it("scopes license grants, ignores retries and checks revocations after Polar validation", async () => {
   const license = "test-license";
-  async function deliver(
-    second: number,
-    revoked: boolean,
-    org: string = env.POLAR_ORGANIZATION_ID,
-  ) {
-    const body = JSON.stringify({
-      type: revoked ? "benefit_grant.revoked" : "benefit_grant.created",
-      timestamp: new Date(second * 1000).toISOString(),
-      data: {
-        benefit_id: env.POLAR_BENEFIT_ID,
-        benefit: { organization_id: org },
-        properties: { license_key_id: license },
-        is_granted: !revoked,
-        is_revoked: revoked,
-      },
-    });
-    expect((await send(body, signed(body))).status).toBe(200);
-  }
+  const deliver = deliverGrant.bind(null, license);
   const remote = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
     Response.json({
       id: license,

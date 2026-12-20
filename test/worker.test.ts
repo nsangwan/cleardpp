@@ -625,6 +625,7 @@ it.each([
   "probe",
   { uri: "test" },
   { payload: { url: link(r) }, input: { uri: "http://bad.test" } },
+  { gs1Url: link(r), resolver_url: "http://bad.test" },
   { payload: "{broken" },
 ])(
   "MCP rejects absent, ambiguous or probe links %j before metering",
@@ -657,6 +658,21 @@ it.each([0, 2])("rejects empty arguments for tool %i", async (i) => {
     error: { code: -32602, data: { repairHint: expect.any(String) } },
   });
 });
+
+it.each(["@id", "gs1DigitalLink"])(
+  "fails DPP-05 for an unsafe gs1_url when %s is null",
+  async (field) => {
+    const result = await callTool(tools[0].name, {
+      ...r,
+      [field]: null,
+      gs1_url: "http://bad.test",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.checks).toContainEqual(
+      expect.objectContaining({ id: "DPP-05", status: "fail" }),
+    );
+  },
+);
 
 it("preserves strict checks and gives repair hints on both DPP-05 paths", async () => {
   const bad = link(r).replace("https:", "http:");

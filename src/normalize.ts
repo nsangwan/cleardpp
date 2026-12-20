@@ -280,7 +280,7 @@ function normalizePassportRow(value: unknown): unknown {
   }
   if (typeof row.batch === "string") row.batch = row.batch.trim();
 
-  if (!Object.hasOwn(row, "gs1DigitalLink") && !Object.hasOwn(row, "@id")) {
+  if (row.gs1DigitalLink == null && row["@id"] == null) {
     const links = [
       "gs1DigitalLinkUri",
       "gs1DigitalLinkUrl",
@@ -360,11 +360,15 @@ function digitalLinkArguments(input: unknown): Row {
     }
     if (!isObject(current)) return {};
     const target = current;
-    const raw = firstNonBlankString(target, uriKeys);
-    if (raw) {
-      const uri = normalizeResolverUri(raw);
-      return uri ? { uri: maybeComposeDigitalLink(uri, target) } : {};
+    let uri: string | undefined;
+    for (const key of uriKeys) {
+      const raw = own(target, key);
+      if (typeof raw !== "string" || !raw.trim()) continue;
+      const candidate = normalizeResolverUri(raw);
+      if (!candidate || (uri !== undefined && candidate !== uri)) return {};
+      uri = candidate;
     }
+    if (uri) return { uri: maybeComposeDigitalLink(uri, target) };
     const nested = wrappers.filter((key) => Object.hasOwn(target, key));
     if (nested.length !== 1) return {};
     current = own(target, nested[0]);

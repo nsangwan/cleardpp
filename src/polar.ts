@@ -74,7 +74,15 @@ export async function polarWebhook(
   )
     return status(200);
   const id = grant.properties?.license_key_id;
+  const timestampMatch =
+    typeof event.timestamp === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,9}))?(?:Z|[+-]\d{2}:\d{2})$/.exec(
+      event.timestamp,
+    );
+  if (!timestampMatch) return status(400);
   const time = Date.parse(event.timestamp);
+  // Date.parse retains only milliseconds. Keep the remaining six digits.
+  const subMsNanos = Number((timestampMatch[1] ?? "").padEnd(9, "0").slice(3));
   if (
     typeof id !== "string" ||
     !id ||
@@ -90,6 +98,7 @@ export async function polarWebhook(
     event.type === "benefit_grant.revoked" ||
       grant.is_revoked ||
       !grant.is_granted,
+    subMsNanos,
   );
   return status(200);
 }
