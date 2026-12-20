@@ -143,6 +143,13 @@ it("scopes license grants, ignores retries and checks revocations after Polar va
   try {
     await deliver(1, false);
     await deliver(4, true, "other");
+    remote.mockImplementationOnce(async (input, init) => {
+      // Construct the request in workerd so the stub exercises runtime options.
+      const request = new Request(input, init);
+      expect(request.redirect).toBe("manual");
+      return new Response(null, { status: 307 });
+    });
+    expect(await pro()).toEqual({ pro: false });
     expect(await pro()).toEqual({ pro: true });
     await deliver(2, true);
     await deliver(2, true);

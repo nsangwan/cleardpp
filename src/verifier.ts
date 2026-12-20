@@ -71,6 +71,9 @@ const https = (s: string) => {
     return false;
   }
 };
+export function isBareResolver(uri: string) {
+  return /^https:\/\/[^/?#]+\/?$/.test(uri) && https(uri);
+}
 export function validateGs1DigitalLink(uri: string) {
   const errors: string[] = [],
     warnings: string[] = [];

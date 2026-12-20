@@ -49,7 +49,7 @@ async function licensed(env: Bindings, key: string) {
     "https://api.polar.sh/v1/customer-portal/license-keys/validate",
     {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(5000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

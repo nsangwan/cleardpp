@@ -3,7 +3,7 @@ import { base, link } from "./compiler";
 import { normalizeMcpArguments } from "./normalize";
 import { proUpgrade } from "./pro";
 import { samples, type Row } from "./samples";
-import { categories } from "./verifier";
+import { categories, isBareResolver } from "./verifier";
 const schema = (properties: Row, required: string[]) => ({
   type: "object",
   properties,
@@ -235,7 +235,7 @@ function repairHint(i: number, checkout?: string) {
   const example = link(samples[0]);
   const guidance =
     i === 0
-      ? "Supply a complete battery record. Omit gs1DigitalLink to generate it, or match your GTIN-14, serial and optional lot exactly. Example field " +
+      ? "Supply a complete battery record with gtin and serial as non-empty strings. Omit gs1DigitalLink to generate it, or match your GTIN-14, serial and optional lot exactly. Example field " +
         JSON.stringify({ gs1DigitalLink: example })
       : i === 2
         ? 'Provide category and positive energy, e.g. {"batteryCategory":"LMT","ratedEnergyKwh":0.72}'
@@ -248,6 +248,7 @@ function hasInput(i: number, args: Row) {
   if (i === 1)
     return (
       args.uri &&
+      !isBareResolver(args.uri) &&
       !/^(?:test|probe|ping|null|undefined|n\/a|example|placeholder|\{\}|\[\])$/i.test(
         args.uri,
       )
@@ -266,16 +267,10 @@ function hasInput(i: number, args: Row) {
         Object.keys(samples[0]).every(
           (key) => row[key] == null || typeof row[key] !== "object",
         ) &&
-        Object.keys(samples[0]).some(
-          (key) =>
-            Object.hasOwn(row, key) &&
-            row[key] != null &&
-            (typeof row[key] !== "string" ||
-              (row[key].trim() &&
-                !/^(test|probe|ping|null|undefined|placeholder)$/i.test(
-                  row[key].trim(),
-                ))),
-        ),
+        ["gtin", "serial"].every(
+          (key) => typeof row[key] === "string" && row[key].trim(),
+        ) &&
+        !/^(test|probe|ping|null|undefined|placeholder)$/i.test(row.gtin),
     )
   );
 }
@@ -330,7 +325,7 @@ export async function mcp(
       error: {
         code: -32602,
         message: "Unknown tool or missing arguments",
-        data: { repairHint: repairHint(i, checkout) },
+        data: { repairHint: repairHint(i, checkout), _meta },
       },
     });
   const response = await call(i, args);

@@ -624,6 +624,8 @@ it.each([
   { url: "  ", uri: 123 },
   "probe",
   { uri: "test" },
+  { uri: "https://id.gs1.org/" },
+  { resolver_url: "https://id.gs1.org", gtin: r.gtin },
   { payload: { url: link(r) }, input: { uri: "http://bad.test" } },
   { gs1Url: link(r), resolver_url: "http://bad.test" },
   { payload: "{broken" },
@@ -633,6 +635,7 @@ it.each([
     const params = { name: tools[1].name, arguments: args };
     const { error } = await rpc("tools/call", params);
     expect(error.code).toBe(-32602);
+    expect(error.data._meta.upgrade.checkoutUrl).toBe(env.POLAR_CHECKOUT_URL);
     expect(error.data.repairHint).toContain(link(r));
     expect(error.data.repairHint).toContain(env.POLAR_CHECKOUT_URL);
     expect(error.data.repairHint).toContain(
@@ -647,6 +650,27 @@ it.each([
     ).toBeUndefined();
   },
 );
+
+it.each([
+  { model: "Sample" },
+  { gtin: "test", serial: "test" },
+  { serial: "A" },
+  { gtin: r.gtin },
+  { rows: [r, { gtin: "  ", serial: "A" }] },
+])("rejects incomplete passport identifiers before metering %j", async (args) => {
+  const params = { name: tools[0].name, arguments: args };
+  const { error } = await rpc("tools/call", params);
+  expect(error.code).toBe(-32602);
+  expect(error.data.repairHint).toContain("gtin and serial");
+  expect(error.data._meta.upgrade.checkoutUrl).toBe(env.POLAR_CHECKOUT_URL);
+  expect(
+    await captureFriction(
+      "/mcp",
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params },
+      true,
+    ),
+  ).toBeUndefined();
+});
 
 it.each([0, 2])("rejects empty arguments for tool %i", async (i) => {
   expect(
