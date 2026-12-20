@@ -17,3 +17,12 @@ Pro can use a Worker secret named PRO_KEY or Polar validation via POLAR_ORGANIZA
 [Article 77 and Annex XIII](https://eur-lex.europa.eu/eli/reg/2023/1542/oj/eng) define the statutory scope and data requirements. The 26 checks are application rules. The JSON-LD vocabulary and [Registry](https://eur-lex.europa.eu/eli/reg_impl/2026/1778/oj/eng) envelope are implementation profiles for review. There is no automatic EU filing. Check the applicable EU interface, material-specific exemptions and label readability before use. The checker accepts both batch-first and serial-first paths. ClearDPP publishes the requested serial-first route.
 
 For MCP use Streamable HTTP at https://dpp.pistacks.com/mcp. The compile tool publishes data. The scope and URL tools are read-only.
+
+## Polar fulfillment
+
+1. Confirm the live ClearDPP Pro product grants the License Keys benefit identified by `POLAR_BENEFIT_ID` under `POLAR_ORGANIZATION_ID`. Polar issues the key. Customers use it as their bearer credential.
+2. In the live Polar organization, open **Settings → Webhooks → Add Endpoint**. Use `https://cleardpp.pistacks.com/api/webhooks/polar`, **Raw** format, and select `benefit_grant.created`, `benefit_grant.updated`, `benefit_grant.cycled`, and `benefit_grant.revoked`. Save the endpoint.
+3. Run `npx wrangler secret put POLAR_WEBHOOK_SECRET` in this repository and paste the endpoint signing secret at the hidden prompt. Keep it out of source control and command arguments.
+4. Redeliver a matching grant from the endpoint delivery history and confirm HTTP 200. Verify the corresponding key through POST /api/license with a bearer header and an empty JSON object. Check revocation with a controlled test license.
+
+The Worker verifies Standard Webhooks signatures within five minutes and accepts up to 256 KiB. The polar-licenses instance of DPP_DO stores the license ID, event time and revocation state. Duplicate and older events cannot reverse a newer decision. Unrelated events are acknowledged and ignored. Every Polar key still requires live validation, including keys issued before the webhook was configured.

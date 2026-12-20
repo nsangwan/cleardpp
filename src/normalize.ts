@@ -15,7 +15,7 @@ const ENVELOPE_KEYS = [
   "params",
 ] as const;
 
-const DIRECT_TOOL_KEYS = new Set([
+const uriKeys = [
   "uri",
   "url",
   "link",
@@ -27,12 +27,24 @@ const DIRECT_TOOL_KEYS = new Set([
   "gs1DigitalLink",
   "digital_link_uri",
   "digitalLinkUri",
+  "gs1DigitalLinkUri",
+  "gs1_digital_link_uri",
+  "gs1DigitalLinkUrl",
+  "gs1_digital_link_url",
+  "digitalLinkUrl",
+  "digital_link_url",
+  "gs1Url",
+  "gs1_url",
   "resolverUrl",
   "resolver_url",
   "resolver",
   "resolverDomain",
   "resolver_domain",
   "domain",
+];
+
+const DIRECT_TOOL_KEYS = new Set([
+  ...uriKeys,
   "gtin",
   "product_gtin",
   "productGtin",
@@ -233,26 +245,6 @@ export function normalizeGtin(raw: unknown): unknown {
   return raw;
 }
 
-const uriKeys = [
-  "uri",
-  "url",
-  "link",
-  "digital_link",
-  "digitalLink",
-  "gs1_uri",
-  "gs1Uri",
-  "gs1_digital_link",
-  "gs1DigitalLink",
-  "digital_link_uri",
-  "digitalLinkUri",
-  "resolverUrl",
-  "resolver_url",
-  "resolver",
-  "resolverDomain",
-  "resolver_domain",
-  "domain",
-];
-
 const gtinAliasKeys = ["productGtin", "gtin14", "gtin13", "ean13", "ean"];
 const serialAliasKeys = ["serialNumber"];
 const batchAliasKeys = ["batchNumber", "lotNumber", "lot"];
@@ -288,6 +280,22 @@ function normalizePassportRow(value: unknown): unknown {
   }
   if (typeof row.batch === "string") row.batch = row.batch.trim();
 
+  if (!Object.hasOwn(row, "gs1DigitalLink") && !Object.hasOwn(row, "@id")) {
+    const links = [
+      "gs1DigitalLinkUri",
+      "gs1DigitalLinkUrl",
+      "gs1Uri",
+      "gs1Url",
+      "digitalLink",
+      "digitalLinkUrl",
+      "digitalLinkUri",
+    ].filter((key) => Object.hasOwn(row, key));
+    if (links.length)
+      row.gs1DigitalLink =
+        links.length === 1 && typeof row[links[0]] === "string"
+          ? row[links[0]]
+          : "";
+  }
   if (typeof row.gs1DigitalLink === "string")
     row.gs1DigitalLink = normalizeResolverUri(row.gs1DigitalLink);
   if (typeof row.disassemblyManualUrl === "string")
@@ -325,39 +333,56 @@ function maybeComposeDigitalLink(uri: string, args: Row): string {
   return `${u.origin}/01/${gtin}/21/${serial}${batch ? `/10/${batch}` : ""}`;
 }
 
+function digitalLinkArguments(input: unknown): Row {
+  let current = input;
+  const wrappers = [
+    ...ENVELOPE_KEYS,
+    "row",
+    "record",
+    "passport",
+    "battery",
+    "args",
+    "toolArguments",
+    "tool_arguments",
+  ];
+  for (let depth = 0; depth <= MAX_UNWRAP_DEPTH; depth++) {
+    const unpacked = unpack(current);
+    if (typeof unpacked === "string" && unpacked !== current) {
+      current = unpacked;
+      continue;
+    }
+    current = unpacked;
+    if (typeof current === "string") {
+      if (/^\s*[{"\[]/.test(current) && !/^\s*\[.*?\]\(/.test(current))
+        return {};
+      const uri = normalizeResolverUri(current);
+      return uri ? { uri } : {};
+    }
+    if (!isObject(current)) return {};
+    const target = current;
+    const raw = firstNonBlankString(target, uriKeys);
+    if (raw) {
+      const uri = normalizeResolverUri(raw);
+      return uri ? { uri: maybeComposeDigitalLink(uri, target) } : {};
+    }
+    const nested = wrappers.filter((key) => Object.hasOwn(target, key));
+    if (nested.length !== 1) return {};
+    current = own(target, nested[0]);
+  }
+  return {};
+}
+
 export function normalizeMcpArguments(
   name: string,
   input: unknown,
 ): Row | undefined {
+  if (name === "validate_gs1_digital_link") return digitalLinkArguments(input);
   const args = unwrapEnvelope(input);
   if (name === "verify_and_compile_battery_passport" && Array.isArray(args))
     return { rows: args.map(normalizePassportRow) };
-  if (name === "validate_gs1_digital_link" && typeof args === "string") {
-    const normalized = normalizeResolverUri(args);
-    return normalized ? { uri: normalized } : {};
-  }
-  if (!isObject(args))
-    return name === "validate_gs1_digital_link" ? {} : undefined;
+  if (!isObject(args)) return undefined;
 
   switch (name) {
-    case "validate_gs1_digital_link": {
-      const hasDirectUri = uriKeys.some((k) => {
-        const value = own(args, k);
-        return typeof value === "string" && value.trim().length > 0;
-      });
-      const nestedCandidate = !hasDirectUri
-        ? unwrapEnvelope(own(args, "passport") ?? own(args, "record"))
-        : undefined;
-      const target = isObject(nestedCandidate) ? nestedCandidate : args;
-      for (const key of uriKeys) {
-        const value = own(target, key);
-        if (typeof value === "string" && value.trim()) {
-          const normalized = normalizeResolverUri(value);
-          return { uri: maybeComposeDigitalLink(normalized, target) };
-        }
-      }
-      return {};
-    }
     case "check_battery_passport_scope": {
       const clean = stripDangerous(args) as Row;
       const category =

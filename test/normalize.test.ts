@@ -303,3 +303,27 @@ it("bounds deep nesting without stack overflow or prototype pollution", () => {
   expect(result).toBeDefined();
   expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 });
+
+it("bounds GS1 unpacking and ignores inherited links", () => {
+  const uri = "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001";
+  let nested: unknown = { uri };
+  for (let i = 0; i < 20; i++) nested = { payload: nested };
+  expect(normalizeMcpArguments(gs1, nested)).toEqual({});
+  expect(normalizeMcpArguments(gs1, Object.create({ uri }))).toEqual({});
+  expect(
+    normalizeMcpArguments(gs1, JSON.stringify(JSON.stringify({ uri }))),
+  ).toEqual({ uri });
+});
+
+it("keeps unsafe passport aliases visible to the verifier", () => {
+  const bad = "http://invalid.test";
+  expect(
+    normalizeMcpArguments(compile, { gs1_digital_link_url: bad }),
+  ).toMatchObject({ row: { gs1DigitalLink: bad } });
+  expect(
+    normalizeMcpArguments(compile, {
+      gs1DigitalLink: bad,
+      gs1Url: "https://example.org",
+    }),
+  ).toMatchObject({ row: { gs1DigitalLink: bad } });
+});

@@ -105,7 +105,11 @@ it("serves canonical pages and assets on the new host", async () => {
   expect((await exports.default.fetch(origin + "/app.js")).status).toBe(200);
 });
 
-async function captureFriction(route: string, data: Row) {
+async function captureFriction(
+  route: string,
+  data: Row,
+  includeFunnel = false,
+) {
   const events: Row[] = [];
   const mock = vi
     .spyOn(globalThis, "fetch")
@@ -126,7 +130,10 @@ async function captureFriction(route: string, data: Row) {
     });
     await worker.fetch(request, env, ctx);
     await waitOnExecutionContext(ctx);
-    return events.find((event) => event.kind === "friction");
+    return events.find(
+      (event) =>
+        event.kind === "friction" || (includeFunnel && event.kind === "funnel"),
+    );
   } finally {
     mock.mockRestore();
   }
@@ -610,15 +617,69 @@ it("/api/check-url normalizes resolver_url alias and bare domain while rejecting
   expect(empty.errors).toContain("Use an HTTPS resolver without credentials.");
 });
 
-it.each([undefined, {}, { uri: "" }, { url: "  ", uri: 123 }])(
-  "MCP reports missing uri for %j",
+it.each([
+  undefined,
+  {},
+  { uri: "" },
+  { url: "  ", uri: 123 },
+  "probe",
+  { uri: "test" },
+  { payload: { url: link(r) }, input: { uri: "http://bad.test" } },
+  { payload: "{broken" },
+])(
+  "MCP rejects absent, ambiguous or probe links %j before metering",
   async (args) => {
-    const result = await callTool("validate_gs1_digital_link", args);
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.errors[0]).toMatch(/\buri\b/);
-    expect(result.content[0].text).not.toContain("credentials");
+    const params = { name: tools[1].name, arguments: args };
+    const { error } = await rpc("tools/call", params);
+    expect(error.code).toBe(-32602);
+    expect(error.data.repairHint).toContain(link(r));
+    expect(error.data.repairHint).toContain(env.POLAR_CHECKOUT_URL);
+    expect(error.data.repairHint).toContain(
+      origin + "/pricing#pricing-wise-panel",
+    );
+    expect(
+      await captureFriction(
+        "/mcp",
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params },
+        true,
+      ),
+    ).toBeUndefined();
   },
 );
+
+it.each([0, 2])("rejects empty arguments for tool %i", async (i) => {
+  expect(
+    await rpc("tools/call", {
+      name: tools[i].name,
+      arguments: { probe: true },
+    }),
+  ).toMatchObject({
+    error: { code: -32602, data: { repairHint: expect.any(String) } },
+  });
+});
+
+it("preserves strict checks and gives repair hints on both DPP-05 paths", async () => {
+  const bad = link(r).replace("https:", "http:");
+  for (const [name, args] of [
+    [tools[1].name, { gs1_digital_link_url: bad }],
+    [tools[0].name, { ...r, gs1DigitalLink: bad }],
+  ] as const) {
+    const result = await callTool(name, args);
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.repairHint).toContain(link(r));
+  }
+});
+
+it("accepts nested stringified GS1 fields and ignores prototype properties", async () => {
+  const args = {
+    args: JSON.stringify({
+      row: { gs1_digital_link_uri: link(r), constructor: { uri: "unsafe" } },
+    }),
+  };
+  expect((await callTool(tools[1].name, args)).structuredContent.valid).toBe(
+    true,
+  );
+});
 
 it("MCP skips DPP-05 telemetry for absent links", async () => {
   expect(

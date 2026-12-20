@@ -1,3 +1,4 @@
+import { polarWebhook } from "./polar";
 import registry from "../server.json";
 import { batchVerify } from "./batch";
 import {
@@ -19,6 +20,7 @@ type Bindings = Env & {
   POLAR_BENEFIT_ID?: string;
   POLAR_ORGANIZATION_ID?: string;
   PRO_KEY?: string;
+  POLAR_WEBHOOK_SECRET?: string;
 };
 const key = "5c6092d468ae1af94bb8fb58d7d04f63";
 const json = (data: unknown, status = 200) =>
@@ -59,6 +61,9 @@ async function licensed(env: Bindings, key: string) {
   return (
     p.benefit_id === env.POLAR_BENEFIT_ID &&
     p.status === "granted" &&
+    (!env.POLAR_WEBHOOK_SECRET ||
+      (typeof p.id === "string" &&
+        !(await env.DPP_DO.getByName("polar-licenses").revoked(p.id)))) &&
     (!p.expires_at || Date.parse(p.expires_at) > Date.now())
   );
 }
@@ -67,6 +72,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     path = u.pathname,
     q = u.searchParams,
     post = req.method === "POST";
+  if (path === "/api/webhooks/polar") return polarWebhook(req, env);
+  if (path === "/health" && (req.method === "GET" || req.method === "HEAD"))
+    return json({ ok: true });
   if (
     u.hostname === "dpp.preps.in" &&
     (req.method === "GET" || req.method === "HEAD")
@@ -344,10 +352,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return json(rows.length === 1 ? results[0] : { results });
   }
   if (path === "/mcp") {
-    if (body.method === "tools/call") funnel("mcp_call");
     return mcp(
       body,
-      run,
+      (i, args) => {
+        funnel("mcp_call");
+        return run(i, args);
+      },
       validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
     );
   }

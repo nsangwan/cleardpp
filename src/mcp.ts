@@ -1,5 +1,5 @@
 import registry from "../server.json";
-import { base } from "./compiler";
+import { base, link } from "./compiler";
 import { normalizeMcpArguments } from "./normalize";
 import { proUpgrade } from "./pro";
 import { samples, type Row } from "./samples";
@@ -228,6 +228,49 @@ export function serverCard(checkout?: string) {
     tools,
   };
 }
+function repairHint(i: number, checkout?: string) {
+  const { checkoutUrl, wiseInvoiceUrl } = serverCard(checkout).pricing;
+  const example = link(samples[0]);
+  const guidance =
+    i === 0
+      ? "Supply a complete battery record. Omit gs1DigitalLink to generate it, or match your GTIN-14, serial and optional lot exactly. Example field " +
+        JSON.stringify({ gs1DigitalLink: example })
+      : i === 2
+        ? 'Provide category and positive energy, e.g. {"batteryCategory":"LMT","ratedEnergyKwh":0.72}'
+        : "Call validate_gs1_digital_link with an HTTPS resolver, valid GTIN-14 and serial, without credentials, query or fragment. Example arguments " +
+          JSON.stringify({ uri: example });
+  return guidance + ". Polar " + checkoutUrl + " · Wise " + wiseInvoiceUrl;
+}
+
+function hasInput(i: number, args: Row) {
+  if (i === 1)
+    return (
+      args.uri &&
+      !/^(?:test|probe|ping|null|undefined|n\/a|example|placeholder|\{\}|\[\])$/i.test(
+        args.uri,
+      )
+    );
+  if (i === 2) return !!args.batteryCategory || args.ratedEnergyKwh != null;
+  const rows = args.rows ?? [args.row];
+  return (
+    Array.isArray(rows) &&
+    rows.length > 0 &&
+    rows.length <= 50 &&
+    rows.every(
+      (row) =>
+        row &&
+        typeof row === "object" &&
+        !Array.isArray(row) &&
+        Object.keys(samples[0]).some(
+          (key) =>
+            Object.hasOwn(row, key) &&
+            row[key] != null &&
+            (typeof row[key] !== "string" || row[key].trim()),
+        ),
+    )
+  );
+}
+
 export async function mcp(
   body: Row,
   call: (i: number, args: Row) => Promise<Response>,
@@ -258,18 +301,25 @@ export async function mcp(
   if (method === "tools/list") return respond({ result: { tools } });
   if (method !== "tools/call") return error(-32601, "Method not found");
   const i = tools.findIndex((t) => t.name === params?.name);
-  if (i < 0) return error(-32602, "Unknown tool or missing arguments");
-  const name = tools[i].name;
-  const args = normalizeMcpArguments(name, params.arguments);
-  if (!args) return error(-32602, "Unknown tool or missing arguments");
-  const response =
-    name === "validate_gs1_digital_link" && !args.uri
-      ? Response.json({
-          valid: false,
-          errors: ["Provide a non-empty uri string for the GS1 Digital Link."],
-        })
-      : await call(i, args);
+  const args =
+    i >= 0 ? normalizeMcpArguments(tools[i].name, params.arguments) : undefined;
+  if (!args || !hasInput(i, args))
+    return respond({
+      error: {
+        code: -32602,
+        message: "Unknown tool or missing arguments",
+        data: { repairHint: repairHint(i, checkout) },
+      },
+    });
+  const response = await call(i, args);
   const result = await response.json<Row>();
+  if (
+    (i === 1 && result.valid === false) ||
+    result.checks?.some(
+      (check: Row) => check.id === "DPP-05" && check.status === "fail",
+    )
+  )
+    result.repairHint = repairHint(i, checkout);
   result.proUpgrade = proUpgrade(checkout);
   return respond({
     result: {

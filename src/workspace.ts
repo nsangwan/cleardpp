@@ -27,6 +27,20 @@ export class DppWorkspaceDO extends DurableObject<Env> {
       JSON.stringify(v),
     );
   }
+  recordLicense(id: string, timestamp: number, revoked: boolean) {
+    const key = "license:" + id;
+    const last = this.get(key);
+    // A retry cannot undo a newer event. Revocation wins a timestamp tie.
+    if (
+      !last ||
+      timestamp > last.timestamp ||
+      (timestamp === last.timestamp && revoked && !last.revoked)
+    )
+      this.put(key, { timestamp, revoked });
+  }
+  revoked(id: string) {
+    return this.get("license:" + id)?.revoked === true;
+  }
   reserve(id: string, ai: boolean, pro: boolean, n = 1) {
     const k = [
       ai ? "ai" : "compile",
