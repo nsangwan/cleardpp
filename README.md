@@ -1,6 +1,6 @@
 # ClearDPP — EU Battery Passport Edition
 
-[Workbench](https://dpp.pistacks.com) · [Berlin sample](https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001) · [Developer docs](https://dpp.pistacks.com/docs)
+[Workbench](https://cleardpp.pistacks.com) · [Berlin sample](https://cleardpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001) · [Developer docs](https://cleardpp.pistacks.com/docs)
 
 Run with Node 22.15.0 and npm. Use `npm ci`, `npm run types`, `npm run typecheck`, `npm test`, then `npm run dev` on port 5101. Use `npx wrangler deploy` to publish the Worker. The AI binding accesses Cloudflare even in local development. Tests use the deterministic extractor only.
 
@@ -16,13 +16,17 @@ Pro can use a Worker secret named PRO_KEY or Polar validation via POLAR_ORGANIZA
 
 [Article 77 and Annex XIII](https://eur-lex.europa.eu/eli/reg/2023/1542/oj/eng) define the statutory scope and data requirements. The 26 checks are application rules. The JSON-LD vocabulary and [Registry](https://eur-lex.europa.eu/eli/reg_impl/2026/1778/oj/eng) envelope are implementation profiles for review. There is no automatic EU filing. Check the applicable EU interface, material-specific exemptions and label readability before use. The checker accepts both batch-first and serial-first paths. ClearDPP publishes the requested serial-first route.
 
-For MCP use Streamable HTTP at https://dpp.pistacks.com/mcp. The compile tool publishes data. The scope and URL tools are read-only.
+For MCP use Streamable HTTP at https://cleardpp.pistacks.com/mcp. The compile tool publishes data. The scope and URL tools are read-only.
 
 ## Polar fulfillment
 
 1. Confirm the live ClearDPP Pro product grants the License Keys benefit identified by `POLAR_BENEFIT_ID` under `POLAR_ORGANIZATION_ID`. Polar issues the key. Customers use it as their bearer credential.
-2. In the live Polar organization, open **Settings → Webhooks → Add Endpoint**. Use `https://cleardpp.pistacks.com/api/webhooks/polar`, **Raw** format, and select `benefit_grant.created`, `benefit_grant.updated`, `benefit_grant.cycled`, and `benefit_grant.revoked`. Save the endpoint.
+2. In the live Polar organization, open **Settings → Webhooks → Add Endpoint**. Use `https://cleardpp.pistacks.com/api/webhooks/polar`, **Raw** format, and select `benefit_grant.created`, `benefit_grant.updated`, `benefit_grant.cycled`, `benefit_grant.revoked`, `order.paid`, and `order.refunded`. Save the endpoint.
 3. Run `npx wrangler secret put POLAR_WEBHOOK_SECRET` in this repository and paste the endpoint signing secret at the hidden prompt. Keep it out of source control and command arguments.
 4. Redeliver a matching grant from the endpoint delivery history and confirm HTTP 200. Verify the corresponding key through POST /api/license with a bearer header and an empty JSON object. Check revocation with a controlled test license.
 
-The Worker verifies Standard Webhooks signatures within five minutes and accepts up to 256 KiB. The polar-licenses instance of DPP_DO stores the license ID, event time and revocation state. Duplicate and older events cannot reverse a newer decision. Unrelated events are acknowledged and ignored. Every Polar key still requires live validation, including keys issued before the webhook was configured.
+The Worker verifies Standard Webhooks signatures within five minutes and accepts up to 256 KiB. The polar-licenses instance of DPP_DO stores license and related order/subscription IDs, event times and revocation/refund state. Duplicate and older events cannot reverse a newer decision. Unrelated events are acknowledged and ignored. Every Polar key still requires live validation, including keys issued before the webhook was configured.
+
+POST `/api/v1/entitlement` with Authorization Bearer and no body or an empty JSON object. It returns only `{"pro":true}` or `{"pro":false}`. The same decision controls bulk publication, monthly allowances and MCP publishing. Private passport tiers still require their own access tokens. Verification, batch checks and client-side exports remain free.
+
+GET `/checkout/pro` or `/api/checkout/pro` redirects to the configured Polar checkout. HEAD checks availability without counting a click. Missing or invalid configuration returns 503. Order events require the configured product and organization. A full refund blocks the linked order or latest subscription invoice. Partial refunds preserve access. Redeliver grants and related orders for older licenses to populate these links. Use `X-PiStack-Internal: 1` for synthetic HTTP probes.

@@ -103,7 +103,9 @@ export function parseStackFrames(stack?: string): SentryStackFrame[] {
 function sanitizeRequestUrl(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
-    return `${u.origin}${u.pathname}`;
+    return (
+      u.origin + u.pathname.replace(/\/supplier\/[^/]+/g, "/supplier/:token")
+    );
   } catch {
     return rawUrl.slice(0, 200);
   }
@@ -127,7 +129,7 @@ async function reportSentryEvent(
     timestamp: nowIso,
     platform: "javascript",
     environment: "production",
-    server_name: "dpp.pistacks.com",
+    server_name: "cleardpp.pistacks.com",
     transaction: event.route,
     sdk: { name: "cleardpp.workers.envelope", version: "1.0.0" },
     ...(request
@@ -197,7 +199,17 @@ async function reportSentryEvent(
 }
 
 export function shouldSkipOpsFetch(request?: Request): boolean {
-  if (request?.headers.get("x-vitest")) {
+  if (
+    request &&
+    (request.headers.has("x-vitest") ||
+      request.headers.get("X-PiStack-Internal") === "1" ||
+      new URL(request.url).searchParams.get("internal") === "1" ||
+      /prefetch|prerender/i.test(
+        request.headers.get("sec-purpose") ||
+          request.headers.get("purpose") ||
+          "",
+      ))
+  ) {
     return true;
   }
   const metaEnv = (
@@ -248,7 +260,11 @@ export async function reportOps(
     };
     const ua = request?.headers.get("user-agent");
     if (ua) headers["User-Agent"] = ua;
-    const ref = request?.headers.get("referer");
+    const referrer = request?.headers.get("referer");
+    const ref =
+      referrer && /^https?:\/\//i.test(referrer)
+        ? URL.parse(referrer)?.origin
+        : undefined;
     if (ref) headers["Referer"] = ref;
 
     const opsTask = fetch(OPS_INGEST_URL, {

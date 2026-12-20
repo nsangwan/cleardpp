@@ -45,6 +45,18 @@ export function proUpgrade(checkout?: string) {
   const mcpEndpoint = base + "/mcp";
   return {
     plan: "ClearDPP Pro ($99/mo)",
+    pricing: { monthlyUsd: 99 },
+    limits: {
+      free: { passportsPerMonth: 2, aiExtractionsPerMonth: 2 },
+      pro: {
+        passportsPerMonth: "unlimited",
+        packsPerRequest: 50,
+        aiExtractionsPerMonth: 100,
+      },
+    },
+    checkoutRoute: base + "/checkout/pro",
+    wiseInvoiceUrl: base + "/pricing#pricing-wise-panel",
+    wiseIntakeUrl: base + "/api/v1/lead",
     deliverables: [
       "Unlimited published EU Battery Passports with hosted GS1 Digital Link resolution at /01/:gtin/21/:serial",
       "Bulk CSV/JSON compilation for up to 50 packs per request and 100 Workers AI datasheet extractions per month",

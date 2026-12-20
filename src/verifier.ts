@@ -1,6 +1,6 @@
 import { Utils } from "digital-link.js";
 import countries from "i18n-iso-countries";
-import { documents, restricted, confidential, base } from "./compiler";
+import { documents, restricted, confidential, resolver } from "./compiler";
 import { samples, type Row } from "./samples";
 const digits = (g: string) =>
   typeof g === "string" && /^(?:\d{8}|\d{12,14})$/.test(g);
@@ -195,7 +195,7 @@ export function verify(r: Row) {
   );
   rule(
     uri === gs1DigitalLink &&
-      uri.startsWith(base + "/01/") &&
+      uri.startsWith(resolver + "/01/") &&
       mod10(r.gtin) &&
       safe(r.serial) &&
       (!r.batch || safe(r.batch)),

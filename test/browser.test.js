@@ -9,6 +9,7 @@ it.each([
     "",
   ],
   [{ opsUpgrade: "oem" }, "/pricing", "oem", false, "?internal=1"],
+  [{}, "/checkout/pro", "", false, ""],
   [{}, "/pricing", "/pricing", false, ""],
   [{}, "https://buy.polar.sh/test", "https://buy.polar.sh/test", false, ""],
 ])(
@@ -56,6 +57,10 @@ it.each([
       // Stopped immediate propagation so beacon.js never fires a second upgrade_click.
       expect(sharedClick).toHaveBeenCalledOnce();
       expect(sendBeacon).not.toHaveBeenCalled();
+      if (href === "/checkout/pro") {
+        expect(fetchMock).not.toHaveBeenCalled();
+        return;
+      }
       expect(fetchMock).toHaveBeenCalledOnce();
       const [url, init] = fetchMock.mock.calls[0];
       expect(url).toBe("/api/v1/intent");
@@ -121,7 +126,7 @@ it("routes the shared script's legacy beacon to the new collector only in produc
     await import("../public/metrics.js");
     navigator.sendBeacon(legacy, "{}");
     expect(fetch).not.toHaveBeenCalled();
-    location.hostname = "dpp.pistacks.com";
+    location.hostname = "cleardpp.pistacks.com";
     navigator.sendBeacon(legacy, "{}");
     expect(sendBeacon).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledExactlyOnceWith(

@@ -117,7 +117,7 @@ export const tools = [
   {
     name: "verify_and_compile_battery_passport",
     description:
-      "Verify 26 EU Battery Regulation checks and publish a public passport. Returns private tier tokens, JSON-LD, registry draft and SVG. Obtain consent first. Omit gs1DigitalLink to auto-generate the canonical https://dpp.pistacks.com/01/{gtin}/21/{serial} URL, and use HTTPS URLs without credentials. Valid example: " +
+      "Verify 26 EU Battery Regulation checks and publish a public passport. Returns private tier tokens, JSON-LD, registry draft and SVG. Obtain consent first. Omit gs1DigitalLink to auto-generate the canonical GS1 resolver path /01/{gtin}/21/{serial} URL, and use HTTPS URLs without credentials. Valid example: " +
       JSON.stringify(samples[0]),
     inputSchema: schema(
       Object.fromEntries(
@@ -136,15 +136,15 @@ export const tools = [
   {
     name: "validate_gs1_digital_link",
     description:
-      'Validate an HTTPS GS1 Digital Link URL (AI 01 GTIN check digit, AI 21 serial, optional AI 10 batch, and etched QR length). Minimal valid input: {"uri":"https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001"}.',
+      'Validate an HTTPS GS1 Digital Link URL (AI 01 GTIN check digit, AI 21 serial, optional AI 10 batch, and etched QR length). Minimal valid input: {"uri":"https://cleardpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001"}.',
     inputSchema: schema(
       {
         uri: {
           type: "string",
           description:
-            "Full HTTPS GS1 Digital Link URL (no credentials, no query strings or fragments; max 256 chars, <= 120 recommended for laser etching) with /01/{GTIN}/21/{serial} (optional /10/{batch}) or a compressed GS1 Digital Link path under an HTTPS resolver domain. Example: https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001.",
+            "Full HTTPS GS1 Digital Link URL (no credentials, no query strings or fragments; max 256 chars, <= 120 recommended for laser etching) with /01/{GTIN}/21/{serial} (optional /10/{batch}) or a compressed GS1 Digital Link path under an HTTPS resolver domain. Example: https://cleardpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001.",
           examples: [
-            "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
+            "https://cleardpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001",
           ],
         },
       },
@@ -210,6 +210,7 @@ export function serverCard(checkout?: string) {
     },
     authentication: {
       type: "none",
+      entitlementUrl: base + "/api/v1/entitlement",
       documentation: base + "/docs",
     },
     discovery: {
@@ -222,6 +223,7 @@ export function serverCard(checkout?: string) {
         "Unlimited 26-rule EU Battery Passport checks, GS1 Digital Link validations & Article 77 scope checks; 2 free published passports/month",
       proPlan: "ClearDPP Pro ($99/mo)",
       checkoutUrl,
+      checkoutRoute: base + "/checkout/pro",
       pricingUrl: base + "/pricing",
       wiseInvoiceUrl: base + "/pricing#pricing-wise-panel",
     },
@@ -261,11 +263,18 @@ function hasInput(i: number, args: Row) {
         row &&
         typeof row === "object" &&
         !Array.isArray(row) &&
+        Object.keys(samples[0]).every(
+          (key) => row[key] == null || typeof row[key] !== "object",
+        ) &&
         Object.keys(samples[0]).some(
           (key) =>
             Object.hasOwn(row, key) &&
             row[key] != null &&
-            (typeof row[key] !== "string" || row[key].trim()),
+            (typeof row[key] !== "string" ||
+              (row[key].trim() &&
+                !/^(test|probe|ping|null|undefined|placeholder)$/i.test(
+                  row[key].trim(),
+                ))),
         ),
     )
   );
@@ -284,12 +293,25 @@ export async function mcp(
     );
   const error = (code: number, message: string) =>
     respond({ error: { code, message } });
+  if (id != null && typeof id !== "string" && !Number.isFinite(id))
+    return Response.json({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Invalid Request" },
+    });
   if (body.jsonrpc !== "2.0" || typeof method !== "string")
     return error(-32600, "Invalid Request");
   if (id === undefined) return new Response(null, { status: 202 });
+  if (
+    params !== undefined &&
+    (!params || typeof params !== "object" || Array.isArray(params))
+  )
+    return error(-32602, "Expected named parameters");
+  const _meta = { upgrade: proUpgrade(checkout) };
   if (method === "initialize")
     return respond({
       result: {
+        _meta,
         serverInfo,
         capabilities: { tools: {} },
         protocolVersion: versions.includes(params?.protocolVersion)
@@ -298,7 +320,7 @@ export async function mcp(
       },
     });
   if (method === "ping") return respond({ result: {} });
-  if (method === "tools/list") return respond({ result: { tools } });
+  if (method === "tools/list") return respond({ result: { tools, _meta } });
   if (method !== "tools/call") return error(-32601, "Method not found");
   const i = tools.findIndex((t) => t.name === params?.name);
   const args =
@@ -320,9 +342,10 @@ export async function mcp(
     )
   )
     result.repairHint = repairHint(i, checkout);
-  result.proUpgrade = proUpgrade(checkout);
+  result.proUpgrade = _meta.upgrade;
   return respond({
     result: {
+      _meta,
       content: [{ type: "text", text: JSON.stringify(result) }],
       structuredContent: result,
       isError: !response.ok || result.valid === false,

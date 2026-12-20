@@ -1,5 +1,9 @@
+import { samples } from "../src/samples";
 import { createHmac, randomBytes } from "node:crypto";
-import { createExecutionContext } from "cloudflare:test";
+import {
+  createExecutionContext,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -118,6 +122,7 @@ it("scopes license grants, ignores retries and checks revocations after Polar va
   const remote = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
     Response.json({
       id: license,
+      organization_id: env.POLAR_ORGANIZATION_ID,
       benefit_id: env.POLAR_BENEFIT_ID,
       status: "granted",
     }),
@@ -150,4 +155,153 @@ it("scopes license grants, ignores retries and checks revocations after Polar va
   } finally {
     remote.mockRestore();
   }
+});
+
+it.each(["subscription_id", "order_id"])(
+  "consumes signed %s refunds and deduplicates paid events",
+  async (source) => {
+    const license = "license-" + source;
+    const events: unknown[] = [];
+    const remote = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (target, init) => {
+        if (String(target).startsWith("https://api.polar.sh/"))
+          return Response.json({
+            id: license,
+            status: "granted",
+            organization_id: env.POLAR_ORGANIZATION_ID,
+            benefit_id: env.POLAR_BENEFIT_ID,
+            customer: { email: "private@example.com" },
+          });
+        events.push(JSON.parse(String(init?.body)));
+        return new Response(null, { status: 204 });
+      });
+    const order = {
+      id: "order-" + source,
+      subscription_id: source === "subscription_id" ? "subscription" : null,
+      created_at: "2026-10-01T00:00:00Z",
+      product_id: env.POLAR_PRODUCT_ID,
+      product: { organization_id: env.POLAR_ORGANIZATION_ID },
+      paid: true,
+      status: "paid",
+      total_amount: 9900,
+      billing_reason: "subscription_create",
+    };
+    async function deliver(type: string, data: unknown) {
+      const body = JSON.stringify({
+        type,
+        data,
+        timestamp: new Date().toISOString(),
+      });
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(
+        new Request(url, {
+          method: "POST",
+          body,
+          headers: { ...signed(body), "x-ops-capture": "1" },
+        }),
+        bindings,
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      expect(res.status).toBe(200);
+    }
+    async function request(path: string, data: unknown = {}) {
+      return worker.fetch(
+        new Request("https://unit.test" + path, {
+          method: "POST",
+          body: JSON.stringify(data),
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer license",
+          },
+        }),
+        bindings,
+        createExecutionContext(),
+      );
+    }
+    const rows = (prefix: string) =>
+      [1, 2].map((n) => ({ ...samples[0], serial: prefix + source + n }));
+    const call = (prefix: string) =>
+      request("/mcp", {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "verify_and_compile_battery_passport",
+          arguments: { rows: rows(prefix) },
+        },
+      }).then((r) => r.json());
+    try {
+      await deliver("order.paid", { ...order, product_id: "other" });
+      expect(events).toEqual([]);
+      await Promise.all([
+        deliver("order.paid", order),
+        deliver("order.paid", order),
+      ]);
+      await deliver("benefit_grant.created", {
+        [source]: order.subscription_id ?? order.id,
+        benefit_id: env.POLAR_BENEFIT_ID,
+        benefit: { organization_id: env.POLAR_ORGANIZATION_ID },
+        properties: { license_key_id: license },
+        is_granted: true,
+        is_revoked: false,
+      });
+      const lookup = () => request("/api/v1/entitlement").then((r) => r.json());
+      expect(await lookup()).toEqual({ pro: true });
+      expect((await request("/api/compile", { rows: rows("A") })).status).toBe(
+        200,
+      );
+      expect(await call("B")).toMatchObject({ result: { isError: false } });
+      await deliver("order.refunded", {
+        ...order,
+        status: "partially_refunded",
+      });
+      expect(await lookup()).toEqual({ pro: true });
+      await deliver("order.refunded", { ...order, status: "refunded" });
+      await deliver("order.paid", order);
+      expect(await lookup()).toEqual({ pro: false });
+      expect((await request("/api/compile", { rows: rows("C") })).status).toBe(
+        402,
+      );
+      expect(await call("D")).toMatchObject({
+        result: {
+          isError: true,
+          structuredContent: { error: "Bulk compilation requires Pro." },
+        },
+      });
+      if (order.subscription_id) {
+        await deliver("order.paid", {
+          ...order,
+          id: "renewal",
+          created_at: "2026-11-01T00:00:00Z",
+          billing_reason: "subscription_cycle",
+        });
+        await deliver("order.refunded", { ...order, status: "refunded" });
+        expect(await lookup()).toEqual({ pro: true });
+      }
+      expect(events).toEqual([
+        {
+          app: "cleardpp",
+          kind: "funnel",
+          stage: "checkout_paid",
+          route: "/api/webhooks/polar",
+          context: "pro",
+        },
+      ]);
+    } finally {
+      remote.mockRestore();
+    }
+  },
+);
+
+it("links pre-migration licenses on replay without undoing newer revocations", async () => {
+  const db = env.DPP_DO.getByName("polar-licenses");
+  await db.recordLicense("legacy", 10, false);
+  await db.recordOrder("old-order", undefined, 1, true);
+  await db.recordLicense("legacy", 10, false, 0, "old-order");
+  expect(await db.revoked("legacy")).toBe(true);
+  await db.recordLicense("disabled", 20, true);
+  await db.recordLicense("disabled", 10, false, 0, "another-order");
+  expect(await db.revoked("disabled")).toBe(true);
 });

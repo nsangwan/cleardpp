@@ -215,7 +215,7 @@ export function badge(r: Row) {
 export function passport(r: Row, demo: boolean) {
   const c = compile(r);
   return shell(
-    link(r).slice(base.length),
+    new URL(link(r)).pathname,
     "EU Digital Battery Passport",
     `<article class="narrow"><small>EU DIGITAL BATTERY PASSPORT ${demo ? " · DEMO" : ""}</small><h1 class="sub">${esc(r.model || r.serial)}</h1><div class="preview"><div id="qr">${c.qrSvg}</div><div>${esc(r.manufacturerName)} · ${esc(r.manufacturingCountry)}<p>GTIN ${c.tiers.public.gtin}<br>Serial ${esc(r.serial)}</p><a href="?format=jsonld">Public JSON-LD ↗</a></div></div>
 <p>${[r.batteryCategory, r.chemistry, r.nominalVoltageV + " V", r.ratedCapacityAh + " Ah", r.ratedEnergyKwh + " kWh", r.massKg + " kg"].map(esc).join(" · ")}</p><strong class="tag">Class ${esc(r.carbonFootprintClass || "–")} · ${r.carbonFootprintKgCo2ePerKwh} kg CO₂e/kWh</strong><h3>Recycled content</h3>${[

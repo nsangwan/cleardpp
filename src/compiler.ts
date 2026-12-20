@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
 import { samples, supplierFields, type Row } from "./samples";
 import { qr } from "./qr";
-export const base = "https://dpp.pistacks.com";
+export const base = "https://cleardpp.pistacks.com";
+// Existing JSON-LD IDs and integrity digests depend on this resolver.
+export const resolver = "https://dpp.pistacks.com";
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export const pick = (r: Row, keys: string[]) =>
   Object.fromEntries(
     keys.filter((k) => Object.hasOwn(r, k)).map((k) => [k, r[k]]),
   );
 export const link = (r: Row) =>
-  base +
+  resolver +
   "/01/" +
   String(r.gtin).padStart(14, "0") +
   "/21/" +
@@ -37,7 +39,7 @@ const visible = Object.keys(samples[0]).filter(
 export function documents(r: Row) {
   const uri = link(r);
   const open: Row = {
-    "@context": { "@vocab": base + "/vocab#" },
+    "@context": { "@vocab": resolver + "/vocab#" },
     "@type": "BatteryPassport",
     "@id": uri,
     ...pick(r, visible),

@@ -40,7 +40,7 @@ const post = (p: string, data: any, ip = "192.0.2.1") =>
     body: JSON.stringify(data),
   });
 
-const origin = "https://dpp.pistacks.com";
+const origin = "https://cleardpp.pistacks.com";
 const legacy = "https://dpp.preps.in";
 
 it.each(["GET", "HEAD"])(
@@ -91,7 +91,7 @@ it("publishes matching MCP registry and discovery metadata", async () => {
 });
 
 it("encodes the canonical GS1 resolver in the sample QR", () => {
-  const uri = origin + "/01/04260731420010/21/EBIKE-2027-001";
+  const uri = "https://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001";
   const result = compile(r);
   expect(result.gs1DigitalLink).toBe(uri);
   expect(result.qrSvg).toBe(qr(uri));
@@ -99,7 +99,7 @@ it("encodes the canonical GS1 resolver in the sample QR", () => {
 
 it("serves canonical pages and assets on the new host", async () => {
   const html = await (await exports.default.fetch(origin + "/")).text();
-  expect(html).toContain('rel="canonical" href="https://dpp.pistacks.com/"');
+  expect(html).toContain('rel="canonical" href="https://cleardpp.pistacks.com/"');
   expect(html).toContain('href="https://pistacks.com"');
   expect(html).toContain('src="https://ops.pistacks.com/beacon.js"');
   expect((await exports.default.fetch(origin + "/app.js")).status).toBe(200);
@@ -784,7 +784,7 @@ it.each([
   expect((await get(new URL(link(samples[index])).pathname)).status).toBe(200);
   for (const file of ["/llms.txt", "/sitemap.xml"])
     expect(await (await get(file)).text()).toContain(
-      "https://dpp.pistacks.com" + route,
+      "https://cleardpp.pistacks.com" + route,
     );
 });
 
@@ -797,7 +797,7 @@ it("offers Pro in the verification card with checkout or pricing fallback", () =
   expect(card).toContain("/01/:gtin/21/:serial");
   expect(card).toContain("50 packs per request");
   expect(card).toContain("100 Workers AI");
-  expect(card).toContain("https://dpp.pistacks.com/mcp");
+  expect(card).toContain("https://cleardpp.pistacks.com/mcp");
   expect(card).toContain('data-upgrade-cta="post_run_pro" href="/pricing"');
   expect(page("/", "https://checkout.example/pay", true)).toContain(
     'data-upgrade-cta="post_run_pro" href="https://checkout.example/pay"',
@@ -821,8 +821,8 @@ it.each([r, samples[2]])(
     );
     expect(result.structuredContent.proUpgrade).toMatchObject({
       plan: "ClearDPP Pro ($99/mo)",
-      mcpEndpoint: "https://dpp.pistacks.com/mcp",
-      checkoutUrl: env.POLAR_CHECKOUT_URL || "https://dpp.pistacks.com/pricing",
+      mcpEndpoint: "https://cleardpp.pistacks.com/mcp",
+      checkoutUrl: env.POLAR_CHECKOUT_URL || "https://cleardpp.pistacks.com/pricing",
       deliverables: expect.arrayContaining([
         expect.stringContaining("Bearer-authenticated"),
       ]),
@@ -908,7 +908,7 @@ it.each([
   ).toBe(200);
   for (const file of ["/llms.txt", "/sitemap.xml"])
     expect(await (await get(file)).text()).toContain(
-      "https://dpp.pistacks.com" + route,
+      "https://cleardpp.pistacks.com" + route,
     );
   const html = page(route, "https://checkout.example/pay", true);
   expect(html).toContain("ClearDPP Pro ($99/mo)");
@@ -1054,4 +1054,134 @@ it("tools/list descriptions include copy-pasteable valid examples that pass on f
     const result = await callTool(tool.name, exampleArgs);
     expect(result.isError, tool.name).toBe(false);
   }
+});
+
+it("accepts only bearer-scoped entitlement checks with a bounded empty payload", async () => {
+  const url = "https://unit.test/api/v1/entitlement";
+  const lookup = (body?: string) =>
+    worker.fetch(
+      new Request(url, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test",
+          "Content-Type": "application/json",
+        },
+        body: body ? new Response(body).body : undefined,
+      }),
+      { ...env, PRO_KEY: "test" },
+      createExecutionContext(),
+    );
+  expect((await post("/api/v1/entitlement", {})).status).toBe(401);
+  expect((await lookup('{"email":"other@example.com"}')).status).toBe(400);
+  expect((await lookup("é".repeat(2049))).status).toBe(413);
+  const response = await lookup();
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(await response.json()).toEqual({ pro: true });
+});
+
+it.each([
+  "/checkout/pro",
+  "/api/checkout/pro",
+  "/checkout/polar",
+  "/api/checkout/polar",
+])("redirects %s safely and counts only one real GET", async (path) => {
+  const events: unknown[] = [];
+  vi.stubGlobal("fetch", async (_: unknown, init: RequestInit) => {
+    events.push(JSON.parse(String(init.body)));
+    return new Response(null, { status: 204 });
+  });
+  const run = async (
+    method = "GET",
+    headers: Record<string, string> = {},
+    config = env,
+  ) => {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(origin + path + "?next=https://example.com", {
+        method,
+        headers: { "x-ops-capture": "1", ...headers },
+      }),
+      config,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return response;
+  };
+  expect((await run("HEAD")).status).toBe(307);
+  expect((await run("POST")).status).toBe(405);
+  expect(
+    (await run("GET", {}, Object.assign({}, env, { POLAR_CHECKOUT_URL: "" })))
+      .status,
+  ).toBe(503);
+  await run("GET", { "X-PiStack-Internal": "1" });
+  await run("GET", { "Sec-Purpose": "prefetch" });
+  expect(events).toEqual([]);
+  const response = await run();
+  expect(response.status).toBe(307);
+  expect(response.headers.get("Location")).toBe(env.POLAR_CHECKOUT_URL);
+  expect(events).toEqual([
+    expect.objectContaining({ stage: "upgrade_click", route: path }),
+  ]);
+});
+
+it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Ops and Sentry", async () => {
+  const remote = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", remote);
+  const send = async (
+    method: string,
+    params: unknown = {},
+    internal = false,
+  ) => {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(origin + "/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-ops-capture": "1",
+          "X-PiStack-Internal": internal ? "1" : "0",
+        },
+        body: method
+          ? JSON.stringify({ jsonrpc: "2.0", id: 7, method, params })
+          : "{",
+      }),
+      env,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return response.json<Row>();
+  };
+  const verifyUpgrade = (response: Row) => {
+    expect(Object.keys(response).sort()).toEqual(["id", "jsonrpc", "result"]);
+    expect(response.result._meta.upgrade).toMatchObject({
+      pricing: { monthlyUsd: 99 },
+      limits: { free: { passportsPerMonth: 2 }, pro: { packsPerRequest: 50 } },
+      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      wiseIntakeUrl: origin + "/api/v1/lead",
+    });
+  };
+  for (const method of ["initialize", "tools/list"])
+    verifyUpgrade(await send(method));
+  expect((await send("")).error.code).toBe(-32700);
+  expect(
+    (await send("tools/call", { name: tools[1].name, arguments: {} })).error
+      .code,
+  ).toBe(-32602);
+  await send(
+    "tools/call",
+    { name: tools[1].name, arguments: { uri: "http://bad.test" } },
+    true,
+  );
+  expect(remote).not.toHaveBeenCalled();
+  verifyUpgrade(
+    await send("tools/call", {
+      name: tools[1].name,
+      arguments: { uri: link(r) },
+    }),
+  );
+  expect(remote).toHaveBeenCalledOnce();
+  expect(remote).toHaveBeenCalledWith(
+    "https://ops.pistacks.com/v1/ingest",
+    expect.objectContaining({ body: expect.stringContaining("mcp_call") }),
+  );
 });

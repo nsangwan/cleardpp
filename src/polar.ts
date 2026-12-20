@@ -1,3 +1,4 @@
+import { emitOps, OPS_APP } from "./opsTelemetry";
 import { Webhook } from "standardwebhooks";
 import type { Row } from "./samples";
 
@@ -27,9 +28,14 @@ async function readBody(req: Request) {
   }
 }
 
+function identifier(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 128;
+}
+
 export async function polarWebhook(
   req: Request,
   env: Env & { POLAR_WEBHOOK_SECRET?: string },
+  ctx: ExecutionContext,
 ) {
   const status = (status: number) => new Response(null, { status });
   if (req.method !== "POST")
@@ -65,10 +71,55 @@ export async function polarWebhook(
     return status(400);
   }
   if (typeof event?.type !== "string") return status(400);
+  if (event.type === "order.paid" || event.type === "order.refunded") {
+    const order = event.data;
+    if (
+      !env.POLAR_PRODUCT_ID ||
+      !env.POLAR_ORGANIZATION_ID ||
+      order?.product_id !== env.POLAR_PRODUCT_ID ||
+      order.product?.organization_id !== env.POLAR_ORGANIZATION_ID
+    )
+      return status(200);
+    const refunded = event.type === "order.refunded";
+    if (refunded && order.status === "partially_refunded") return status(200);
+    if (
+      refunded
+        ? order.status !== "refunded"
+        : order.status !== "paid" || order.paid !== true
+    )
+      return status(400);
+    const created = Date.parse(order.created_at);
+    if (
+      !identifier(order.id) ||
+      !Number.isFinite(created) ||
+      (order.subscription_id != null && !identifier(order.subscription_id))
+    )
+      return status(400);
+    const paid = await env.DPP_DO.getByName("polar-licenses").recordOrder(
+      order.id,
+      order.subscription_id ?? undefined,
+      created,
+      refunded,
+    );
+    if (
+      paid &&
+      ["purchase", "subscription_create"].includes(order.billing_reason) &&
+      order.total_amount > 0
+    )
+      emitOps(ctx, req, {
+        app: OPS_APP,
+        kind: "funnel",
+        stage: "checkout_paid",
+        route: "/api/webhooks/polar",
+        context: "pro",
+      });
+    return status(200);
+  }
   if (!grants.has(event.type)) return status(200);
   const grant = event.data;
   if (!grant?.benefit_id) return status(400);
   if (
+    !env.POLAR_ORGANIZATION_ID ||
     grant.benefit_id !== env.POLAR_BENEFIT_ID ||
     grant.benefit?.organization_id !== env.POLAR_ORGANIZATION_ID
   )
@@ -84,9 +135,9 @@ export async function polarWebhook(
   // Date.parse retains only milliseconds. Keep the remaining six digits.
   const subMsNanos = Number((timestampMatch[1] ?? "").padEnd(9, "0").slice(3));
   if (
-    typeof id !== "string" ||
-    !id ||
-    id.length > 128 ||
+    !identifier(id) ||
+    (grant.order_id != null && !identifier(grant.order_id)) ||
+    (grant.subscription_id != null && !identifier(grant.subscription_id)) ||
     !Number.isFinite(time) ||
     typeof grant.is_granted !== "boolean" ||
     typeof grant.is_revoked !== "boolean"
@@ -99,6 +150,8 @@ export async function polarWebhook(
       grant.is_revoked ||
       !grant.is_granted,
     subMsNanos,
+    grant.order_id ?? undefined,
+    grant.subscription_id ?? undefined,
   );
   return status(200);
 }

@@ -11,7 +11,7 @@ function isInternalTraffic() {
   return internal;
 }
 function track(stage, context) {
-  if (location.hostname !== "dpp.pistacks.com" || $("#supplier")) return;
+  if (!["cleardpp.pistacks.com", "dpp.pistacks.com"].includes(location.hostname) || $("#supplier")) return;
   const isInternal = isInternalTraffic();
   const endpoint = "https://ops.pistacks.com/v1/beacon";
   const body = JSON.stringify({
@@ -54,6 +54,10 @@ document.addEventListener("click", (event) => {
   // app.js runs before beacon.js. Skip its document listener for this click
   // while preserving the link's default navigation (zero double-counting).
   event.stopImmediatePropagation();
+  if (cta.getAttribute?.("href")?.split("?")[0] === "/checkout/pro") {
+    if (isInternalTraffic()) cta.href = "/checkout/pro?internal=1";
+    return;
+  }
   if (cta.matches?.("summary") && cta.parentElement?.open) return;
   const source =
     cta.dataset?.upgradeCta ||
@@ -76,7 +80,7 @@ function hydrateConversionConfig() {
       if (!cfg) return;
       if (cfg.checkout?.pro && typeof cfg.checkout.pro === "string") {
         document.querySelectorAll?.("[data-polar-checkout]")?.forEach((el) => {
-          el.href = cfg.checkout.pro;
+          el.href = "/checkout/pro";
         });
       }
       if (Array.isArray(cfg.currencies) && cfg.currencies.length > 0) {
@@ -184,6 +188,7 @@ async function api(path, body, key = sessionStorage.getItem("pro")) {
       "Content-Type":
         typeof body === "string" ? "text/csv" : "application/json",
       "X-ClearDPP-UI": "1",
+      ...(isInternalTraffic() ? { "X-PiStack-Internal": "1" } : {}),
       ...(key ? { Authorization: "Bearer " + key } : {}),
     },
     body: typeof body === "string" ? body : JSON.stringify(body),

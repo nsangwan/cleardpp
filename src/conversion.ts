@@ -65,7 +65,7 @@ async function enforcePerIpRateLimit(
   return true;
 }
 
-async function readBoundedUtf8Body(
+export async function readBoundedUtf8Body(
   request: Request,
   maxBytes: number,
 ): Promise<string | null> {

@@ -2,6 +2,7 @@ import { polarWebhook } from "./polar";
 import registry from "../server.json";
 import { batchVerify } from "./batch";
 import {
+  readBoundedUtf8Body,
   handleConfigRequest,
   handleIntentRequest,
   handleLeadRequest,
@@ -41,13 +42,15 @@ const send = (body: string, type = "text/plain") =>
   });
 const html = (body: string) => send(body, "text/html");
 async function licensed(env: Bindings, key: string) {
-  if (!key) return false;
+  if (!key || key.length > 512) return false;
   if (env.PRO_KEY && hash(key) === hash(env.PRO_KEY)) return true;
   if (!env.POLAR_BENEFIT_ID || !env.POLAR_ORGANIZATION_ID) return false;
   const response = await fetch(
     "https://api.polar.sh/v1/customer-portal/license-keys/validate",
     {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         key,
@@ -61,9 +64,11 @@ async function licensed(env: Bindings, key: string) {
   return (
     p.benefit_id === env.POLAR_BENEFIT_ID &&
     p.status === "granted" &&
-    (!env.POLAR_WEBHOOK_SECRET ||
-      (typeof p.id === "string" &&
-        !(await env.DPP_DO.getByName("polar-licenses").revoked(p.id)))) &&
+    p.organization_id === env.POLAR_ORGANIZATION_ID &&
+    typeof p.id === "string" &&
+    p.id.length > 0 &&
+    p.id.length <= 128 &&
+    !(await env.DPP_DO.getByName("polar-licenses").revoked(p.id)) &&
     (!p.expires_at || Date.parse(p.expires_at) > Date.now())
   );
 }
@@ -72,7 +77,38 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     path = u.pathname,
     q = u.searchParams,
     post = req.method === "POST";
-  if (path === "/api/webhooks/polar") return polarWebhook(req, env);
+  if (path === "/api/webhooks/polar") return polarWebhook(req, env, ctx);
+  if (/^\/(?:api\/)?checkout(?:\/(?:pro|polar))?\/?$/.test(path)) {
+    if (req.method !== "GET" && req.method !== "HEAD")
+      return new Response(null, {
+        status: 405,
+        headers: { Allow: "GET, HEAD" },
+      });
+    const location = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+    if (!location)
+      return fail(
+        "Checkout unavailable. Request an invoice at " +
+          base +
+          "/pricing#pricing-wise-panel",
+        503,
+      );
+    if (req.method === "GET")
+      emitOps(ctx, req, {
+        app,
+        kind: "funnel",
+        stage: "upgrade_click",
+        route: path,
+        context: "pro",
+      });
+    return new Response(null, {
+      status: 307,
+      headers: {
+        Location: location,
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  }
   if (path === "/health" && (req.method === "GET" || req.method === "HEAD"))
     return json({ ok: true });
   if (
@@ -105,7 +141,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     emitOps(ctx, req, {
       app,
       kind: "friction",
-      route: path,
+      route: path.startsWith("/api/v1/supplier/")
+        ? "/api/v1/supplier/:token"
+        : path,
       category: "verifier_fail",
       rule,
       message: sanitizeOpsMessage(message ?? "") || "Input needs correction",
@@ -124,8 +162,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       "Access-Control-Allow-Headers":
         "Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version",
     };
-    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
-    if (req.method === "HEAD") return new Response(null, { status: 200, headers });
+    if (req.method === "OPTIONS")
+      return new Response(null, { status: 204, headers });
+    if (req.method === "HEAD")
+      return new Response(null, { status: 200, headers });
     return new Response(
       JSON.stringify(
         serverCard(validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? ""),
@@ -133,6 +173,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       { status: 200, headers },
     );
   }
+  if (path === "/api/v1/entitlement" && !post)
+    return fail("POST required", 405);
   if (!post && req.method !== "GET" && req.method !== "HEAD")
     return fail("Method not allowed", 405);
   if (!post) {
@@ -140,7 +182,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return html(
         page(
           path,
-          validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
+          validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL)
+            ? "/checkout/pro"
+            : "",
           !!env.POLAR_BENEFIT_ID,
         ),
       );
@@ -178,6 +222,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "- Wise B2B Invoice (EUR, GBP, USD, CAD): " +
             base +
             "/pricing#pricing-wise-panel",
+          "- First-party checkout: " + base + "/checkout/pro",
+          "- Check your license: POST " +
+            base +
+            "/api/v1/entitlement (Bearer license key)",
           "- Pricing & License Activation: " + base + "/pricing",
           "",
           "## Pages",
@@ -237,6 +285,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   if (req.headers.has("Origin") && req.headers.get("Origin") !== u.origin)
     return fail("Origin denied", 403);
+  const lookup = path === "/api/v1/entitlement";
+  if (lookup && !bearer) return fail("Bearer license required", 401);
   const batch = path === "/api/v1/batch-verify";
   const type = req.headers
     .get("content-type")
@@ -244,12 +294,29 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     .trim()
     .toLowerCase();
   const csv = batch && (type === "text/csv" || type === "application/csv");
-  if (!csv && type !== "application/json")
+  if (!csv && type !== "application/json" && !(lookup && !req.body))
     return fail(batch ? "Send application/json or text/csv" : "Send JSON", 415);
-  if (Number(req.headers.get("content-length")) > 500000)
-    return fail("Input too large", 413);
-  const raw = await req.text();
-  if (raw.length > 500000) return fail("Input too large", 413);
+  let raw;
+  try {
+    raw = await readBoundedUtf8Body(
+      req,
+      lookup || path === "/api/license" ? 4096 : 500000,
+    );
+  } catch {
+    return fail("Invalid UTF-8");
+  }
+  if (raw === null) return fail("Input too large", 413);
+  if ((lookup || path === "/api/license") && bearer && env.INTENT_LIMIT) {
+    const { success } = await env.INTENT_LIMIT.limit({
+      key: "license:" + (req.headers.get("CF-Connecting-IP") || "local"),
+    });
+    if (!success) return fail("Too many license checks", 429);
+  }
+  if (lookup) {
+    if (raw.trim() && !/^\s*\{\s*\}\s*$/.test(raw))
+      return fail("No lookup parameters accepted");
+    return json({ pro: await licensed(env, bearer) });
+  }
   if (batch) {
     const result = batchVerify(
       raw,
@@ -355,7 +422,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return mcp(
       body,
       (i, args) => {
-        funnel("mcp_call");
+        if (
+          i !== 2 ||
+          (categories.includes(args.batteryCategory) &&
+            Number.isFinite(args.ratedEnergyKwh) &&
+            args.ratedEnergyKwh > 0)
+        )
+          funnel("mcp_call");
         return run(i, args);
       },
       validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
@@ -368,11 +441,15 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   )
     funnel("real_run");
   if (path === "/api/check-url")
-    return run(1, normalizeMcpArguments("validate_gs1_digital_link", body) ?? {});
+    return run(
+      1,
+      normalizeMcpArguments("validate_gs1_digital_link", body) ?? {},
+    );
   if (path === "/api/verify" || path === "/api/compile")
     return run(
       0,
-      normalizeMcpArguments("verify_and_compile_battery_passport", body) ?? body,
+      normalizeMcpArguments("verify_and_compile_battery_passport", body) ??
+        body,
     );
   if (path === "/api/license")
     return json({ pro: await licensed(env, bearer) });
@@ -422,7 +499,7 @@ export default {
     try {
       return await handle(req, env, ctx);
     } catch {
-      emitOps(ctx, undefined, {
+      emitOps(ctx, req, {
         app,
         kind: "error",
         route: "/worker",

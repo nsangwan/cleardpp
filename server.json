@@ -6,18 +6,18 @@
   "version": "1.0.2",
   "icons": [
     {
-      "src": "https://dpp.pistacks.com/logo.png",
+      "src": "https://cleardpp.pistacks.com/logo.png",
       "mimeType": "image/png",
       "sizes": ["512x512"]
     }
   ],
-  "websiteUrl": "https://dpp.pistacks.com",
+  "websiteUrl": "https://cleardpp.pistacks.com",
   "repository": {
     "url": "https://github.com/nsangwan/cleardpp",
     "source": "github",
     "id": "1495838965"
   },
   "remotes": [
-    { "type": "streamable-http", "url": "https://dpp.pistacks.com/mcp" }
+    { "type": "streamable-http", "url": "https://cleardpp.pistacks.com/mcp" }
   ]
 }

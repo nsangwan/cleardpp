@@ -7,7 +7,7 @@ if (navigator.sendBeacon) {
     const endpoint = "https://ops.pistacks.com/v1/beacon";
     if (url !== endpoint && url !== "https://ops.preps.in/v1/beacon")
       return send(url, body);
-    if (location.hostname !== "dpp.pistacks.com") return true;
+    if (!["cleardpp.pistacks.com", "dpp.pistacks.com"].includes(location.hostname)) return true;
     if (body instanceof Blob && body.type === "application/json")
       body.text().then(post).catch(() => {});
     else post(body);

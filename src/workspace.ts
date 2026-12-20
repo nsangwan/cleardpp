@@ -32,6 +32,8 @@ export class DppWorkspaceDO extends DurableObject<Env> {
     timestamp: number,
     revoked: boolean,
     subMsNanos = 0,
+    orderId?: string,
+    subscriptionId?: string,
   ) {
     const key = "license:" + id;
     const last = this.get(key);
@@ -41,10 +43,56 @@ export class DppWorkspaceDO extends DurableObject<Env> {
       : 1;
     // A retry cannot undo a newer event. Revocation wins a timestamp tie.
     if (order > 0 || (order === 0 && revoked && !last?.revoked))
-      this.put(key, { timestamp, subMsNanos, revoked });
+      this.put(key, {
+        timestamp,
+        subMsNanos,
+        revoked,
+        orderId: orderId ?? last?.orderId,
+        subscriptionId: subscriptionId ?? last?.subscriptionId,
+      });
+    else if (
+      last &&
+      !last.orderId &&
+      !last.subscriptionId &&
+      (orderId || subscriptionId)
+    )
+      // Backfill legacy rows without rolling back their authorization decision.
+      this.put(key, { ...last, orderId, subscriptionId });
+  }
+  recordOrder(
+    id: string,
+    subscriptionId: string | undefined,
+    created: number,
+    refunded: boolean,
+  ) {
+    return this.ctx.storage.transactionSync(() => {
+      const key = "order:" + id;
+      const last = this.get(key);
+      if (last?.refunded || (last && !refunded)) return false;
+      this.put(key, { refunded });
+      // Renewals supersede older invoices, regardless of webhook delivery order.
+      if (subscriptionId) {
+        const sub = "subscription:" + subscriptionId;
+        const latest = this.get(sub);
+        if (
+          !latest ||
+          created > latest.created ||
+          (created === latest.created && refunded)
+        )
+          this.put(sub, { created, refunded });
+      }
+      return !refunded;
+    });
   }
   revoked(id: string) {
-    return this.get("license:" + id)?.revoked === true;
+    const grant = this.get("license:" + id);
+    if (!grant) return false; // Pre-webhook keys still require live Polar validation.
+    if (grant.revoked) return true;
+    if (!grant.orderId && !grant.subscriptionId) return false;
+    const source = grant.subscriptionId
+      ? "subscription:" + grant.subscriptionId
+      : "order:" + grant.orderId;
+    return this.get(source)?.refunded === true;
   }
   reserve(id: string, ai: boolean, pro: boolean, n = 1) {
     const k = [
