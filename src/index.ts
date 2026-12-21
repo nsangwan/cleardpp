@@ -8,7 +8,7 @@ import {
   handleLeadRequest,
 } from "./conversion";
 import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
-import { validatePolarCheckoutUrl } from "./pro";
+import { proUpgrade, validatePolarCheckoutUrl } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { demos, samples, type Row } from "./samples";
@@ -294,7 +294,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     .trim()
     .toLowerCase();
   const csv = batch && (type === "text/csv" || type === "application/csv");
-  if (!csv && type !== "application/json" && !(lookup && !req.body))
+  if (!csv && type !== "application/json" && !lookup)
     return fail(batch ? "Send application/json or text/csv" : "Send JSON", 415);
   let raw;
   try {
@@ -306,6 +306,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return fail("Invalid UTF-8");
   }
   if (raw === null) return fail("Input too large", 413);
+  // Workers can expose a zero-byte POST as a non-null stream.
+  if (lookup && raw.length && type !== "application/json")
+    return fail("Send JSON", 415);
   if ((lookup || path === "/api/license") && bearer && env.INTENT_LIMIT) {
     const { success } = await env.INTENT_LIMIT.limit({
       key: "license:" + (req.headers.get("CF-Connecting-IP") || "local"),
@@ -405,8 +408,22 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       )
         return fail("Demo identifiers are reserved. Change the serial.", 409);
       const { id, pro } = await account();
-      if (rows.length > 1 && !pro)
-        return fail("Bulk compilation requires Pro.", 402);
+      if (rows.length > 1 && !pro) {
+        const error = "Bulk compilation requires Pro.";
+        // MCP adds upgrade metadata to the tool result envelope.
+        if (path === "/mcp") return fail(error, 402);
+        return json(
+          {
+            error,
+            _meta: {
+              upgrade: proUpgrade(
+                validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
+              ),
+            },
+          },
+          402,
+        );
+      }
       const result = await db.publish(id, pro, rows);
       if ("error" in result) return fail(result.error, result.status);
       tokens = result.tokens;

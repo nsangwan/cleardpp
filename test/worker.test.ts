@@ -378,14 +378,21 @@ it("pro and free AI budgets", async () => {
   }
   expect(await db.reserve("pro", false, true, 10000)).toBe(true);
 });
-it("rejects unpaid bulk", async () =>
-  expect(
-    (
-      await post("/api/compile", {
-        rows: samples.slice(0, 2).map((s) => ({ ...s, serial: "bulk" })),
-      })
-    ).status,
-  ).toBe(402));
+it("returns actionable Polar and Wise links for unpaid bulk", async () => {
+  const response = await post("/api/compile", {
+    rows: samples.slice(0, 2).map((s) => ({ ...s, serial: "bulk" })),
+  });
+  expect(response.status).toBe(402);
+  expect(await response.json()).toMatchObject({
+    _meta: {
+      upgrade: {
+        checkoutUrl: env.POLAR_CHECKOUT_URL,
+        checkoutRoute: origin + "/checkout/pro",
+        wiseInvoiceUrl: origin + "/pricing#pricing-wise-panel",
+      },
+    },
+  });
+});
 it("supplier validation, receipt and replay", async () => {
   const { token, receipt } = await (
     await post("/api/invite", { row: r })
@@ -566,6 +573,24 @@ it("allows @ in HTTPS disassemblyManualUrl path while rejecting @ in authority",
       disassemblyManualUrl: "https://@example.org/manuals/battery",
     }).valid,
   ).toBe(false);
+});
+
+it.each([
+  [{ gtin: "12345" }, "DPP-01 (gtin)"],
+  [{ serial: "bad/serial" }, "DPP-03 (serial)"],
+])("MCP prioritizes the identifier failure for %j", async (fields, hint) => {
+  const result = await callTool(tools[0].name, { ...r, ...fields });
+  expect(result.structuredContent.repairHint).toContain(hint);
+});
+
+it("directs unknown tools to discovery and invalid scope to a scope example", async () => {
+  const { error } = await rpc("tools/call", { name: "unknown", arguments: {} });
+  expect(error.data.repairHint).toContain("tools/list");
+  const result = await callTool(tools[2].name, {
+    batteryCategory: "LMT",
+    ratedEnergyKwh: -1,
+  });
+  expect(result.structuredContent.repairHint).toContain("positive energy");
 });
 
 it("MCP normalizes GTIN hyphens/spaces and product_gtin alias while preserving DPP-01/DPP-02", async () => {
@@ -1080,6 +1105,21 @@ it("tools/list descriptions include copy-pasteable valid examples that pass on f
   }
 });
 
+it("allows an empty entitlement stream without a media type, but requires JSON for content", async () => {
+  const lookup = (body: string) =>
+    worker.fetch(
+      new Request(origin + "/api/v1/entitlement", {
+        method: "POST",
+        headers: { Authorization: "Bearer test" },
+        body: new Response(body).body,
+      }),
+      { ...env, PRO_KEY: "test" },
+      createExecutionContext(),
+    );
+  expect(await (await lookup("")).json()).toEqual({ pro: true });
+  expect((await lookup("{}")).status).toBe(415);
+});
+
 it("accepts only bearer-scoped entitlement checks with a bounded empty payload", async () => {
   const url = "https://unit.test/api/v1/entitlement";
   const lookup = (body?: string) =>
@@ -1104,6 +1144,8 @@ it("accepts only bearer-scoped entitlement checks with a bounded empty payload",
 });
 
 it.each([
+  "/checkout",
+  "/api/checkout",
   "/checkout/pro",
   "/api/checkout/pro",
   "/checkout/polar",

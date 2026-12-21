@@ -230,18 +230,28 @@ export function serverCard(checkout?: string) {
     tools,
   };
 }
-function repairHint(i: number, checkout?: string) {
+function repairHint(i: number, checkout?: string, failure?: Row) {
   const { checkoutUrl, wiseInvoiceUrl } = serverCard(checkout).pricing;
   const example = link(samples[0]);
   const guidance =
-    i === 0
-      ? "Supply a complete battery record with gtin and serial as non-empty strings. Omit gs1DigitalLink to generate it, or match your GTIN-14, serial and optional lot exactly. Example field " +
-        JSON.stringify({ gs1DigitalLink: example })
-      : i === 2
-        ? 'Provide category and positive energy, e.g. {"batteryCategory":"LMT","ratedEnergyKwh":0.72}'
-        : "Call validate_gs1_digital_link with an HTTPS resolver, valid GTIN-14 and serial, without credentials, query or fragment. Example arguments " +
-          JSON.stringify({ uri: example });
-  return guidance + ". Polar " + checkoutUrl + " · Wise " + wiseInvoiceUrl;
+    i < 0
+      ? "Call tools/list and use an exact tool name and its input schema."
+      : failure && failure.id !== "DPP-05"
+        ? failure.id + " (" + failure.field + "): " + failure.message
+        : i === 0
+          ? "Supply a complete battery record with gtin and serial as non-empty strings. Omit both gs1DigitalLink and @id to generate the link, or match your GTIN-14, serial and optional lot exactly. Example field " +
+            JSON.stringify({ gs1DigitalLink: example })
+          : i === 2
+            ? 'Provide category and positive energy, e.g. {"batteryCategory":"LMT","ratedEnergyKwh":0.72}'
+            : "Call validate_gs1_digital_link with an HTTPS resolver, valid GTIN-14 and serial, without credentials, query or fragment. Example arguments " +
+              JSON.stringify({ uri: example });
+  return (
+    guidance.replace(/\.$/, "") +
+    ". Polar " +
+    checkoutUrl +
+    " · Wise " +
+    wiseInvoiceUrl
+  );
 }
 
 function hasInput(i: number, args: Row) {
@@ -330,13 +340,16 @@ export async function mcp(
     });
   const response = await call(i, args);
   const result = await response.json<Row>();
+  // Invalid identifiers also fail DPP-05. Point to the underlying rule first.
+  const failure = result.checks?.find(
+    (check: Row) => check.status === "fail" && /^DPP-0[1-5]$/.test(check.id),
+  );
   if (
+    failure ||
     (i === 1 && result.valid === false) ||
-    result.checks?.some(
-      (check: Row) => check.id === "DPP-05" && check.status === "fail",
-    )
+    (i === 2 && !response.ok)
   )
-    result.repairHint = repairHint(i, checkout);
+    result.repairHint = repairHint(i, checkout, failure);
   result.proUpgrade = _meta.upgrade;
   return respond({
     result: {
