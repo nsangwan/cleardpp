@@ -21,11 +21,15 @@ For MCP use Streamable HTTP at https://cleardpp.pistacks.com/mcp. The compile to
 ## Polar fulfillment
 
 1. Confirm the live ClearDPP Pro product grants the License Keys benefit identified by `POLAR_BENEFIT_ID` under `POLAR_ORGANIZATION_ID`. Polar issues the key. Customers use it as their bearer credential.
-2. In the live Polar organization, open **Settings → Webhooks → Add Endpoint**. Use `https://cleardpp.pistacks.com/api/webhooks/polar`, **Raw** format, and select `benefit_grant.created`, `benefit_grant.updated`, `benefit_grant.cycled`, `benefit_grant.revoked`, `order.paid`, and `order.refunded`. Save the endpoint.
+2. In the live Polar organization, open **Settings → Webhooks → Add Endpoint**. Use `https://cleardpp.pistacks.com/api/webhooks/polar`, **Raw** format, API version **2026-10**, and select `benefit_grant.created`, `benefit_grant.updated`, `benefit_grant.cycled`, `benefit_grant.revoked`, `order.paid`, and `order.refunded`. Save the endpoint.
 3. Run `npx wrangler secret put POLAR_WEBHOOK_SECRET` in this repository and paste the endpoint signing secret at the hidden prompt. Keep it out of source control and command arguments.
 4. Redeliver a matching grant from the endpoint delivery history and confirm HTTP 200. Verify the corresponding key through POST /api/license with a bearer header and an empty JSON object. Check revocation with a controlled test license.
 
 The Worker verifies Standard Webhooks signatures within five minutes and accepts up to 256 KiB. The polar-licenses instance of DPP_DO stores license and related order/subscription IDs, event times and revocation/refund state. Duplicate and older events cannot reverse a newer decision. Unrelated events are acknowledged and ignored. Every Polar key still requires live validation, including keys issued before the webhook was configured.
+
+For positive first purchases, the license ledger commits the order and pending `checkout_paid` together. Ops failures return 503. Polar redelivery and the recovery alarm share one in-flight send per order. A successful response clears the pending row. Delivery is at least once because Ops cannot deduplicate a lost acknowledgement after ingestion.
+
+The checkout return URL only directs buyers to license activation. A checkout ID alone cannot authenticate a buyer. Use the license key from Polar to activate Pro in the current tab.
 
 POST `/api/v1/entitlement` with Authorization Bearer and no body or an empty JSON object. It returns only `{"pro":true}` or `{"pro":false}`. The same decision controls bulk publication, monthly allowances and MCP publishing. Private passport tiers still require their own access tokens. Verification, batch checks and client-side exports remain free.
 

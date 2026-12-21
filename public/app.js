@@ -2,7 +2,13 @@ const $ = (s) => document.querySelector(s);
 function isInternalTraffic() {
   let internal =
     navigator.webdriver === true ||
+    document.documentElement?.hasAttribute("data-internal") ||
+    /playwright|headlesschrome/i.test(navigator.userAgent || "") ||
     new URLSearchParams(location.search).get("internal") === "1";
+  try {
+    if (internal) sessionStorage.setItem("cleardpp_internal", "1");
+    internal ||= sessionStorage.getItem("cleardpp_internal") === "1";
+  } catch {}
   try {
     internal ||= localStorage.getItem("pistack_internal") === "1";
   } catch {
@@ -12,7 +18,7 @@ function isInternalTraffic() {
 }
 function track(stage, context) {
   if (!["cleardpp.pistacks.com", "dpp.pistacks.com"].includes(location.hostname) || $("#supplier")) return;
-  const isInternal = isInternalTraffic();
+  if (isInternalTraffic()) return;
   const endpoint = "https://ops.pistacks.com/v1/beacon";
   const body = JSON.stringify({
     app: "cleardpp",
@@ -20,7 +26,7 @@ function track(stage, context) {
     stage,
     route: location.pathname,
     context,
-    isInternal,
+    isInternal: false,
   });
   if (!navigator.sendBeacon?.(endpoint, body))
     fetch(endpoint, {
@@ -42,6 +48,10 @@ document.addEventListener("click", (event) => {
   if (href.startsWith("/checkout/") || href.startsWith("https://buy.polar.sh/"))
     cta.href = "/checkout/pro" + (isInternalTraffic() ? "?internal=1" : "");
 });
+if (isInternalTraffic())
+  document.querySelectorAll?.('a[href="/checkout/pro"]')?.forEach((el) => {
+    el.href = "/checkout/pro?internal=1";
+  });
 let conversionConfigLoaded = false;
 function hydrateConversionConfig() {
   if (conversionConfigLoaded || typeof fetch !== "function") return;
@@ -52,7 +62,7 @@ function hydrateConversionConfig() {
       if (!cfg) return;
       if (cfg.checkout?.pro && typeof cfg.checkout.pro === "string") {
         document.querySelectorAll?.("[data-polar-checkout]")?.forEach((el) => {
-          el.href = "/checkout/pro";
+          el.href = "/checkout/pro" + (isInternalTraffic() ? "?internal=1" : "");
         });
       }
       if (Array.isArray(cfg.currencies) && cfg.currencies.length > 0) {
@@ -74,6 +84,7 @@ function hydrateConversionConfig() {
     .catch(() => {});
 }
 function conversionEvent(stage, context) {
+  if (isInternalTraffic()) return;
   if (!["cleardpp.pistacks.com", "dpp.pistacks.com"].includes(location.hostname)) return;
   // Ops aggregates funnel events by route and drops context from its daily counts.
   fetch("https://ops.pistacks.com/v1/event", {
@@ -84,7 +95,7 @@ function conversionEvent(stage, context) {
     body: JSON.stringify({
       app: "cleardpp", kind: "funnel", stage, context,
       route: (location.pathname.startsWith("/01/") ? "/01" : location.pathname) + "#" + context,
-      isInternal: isInternalTraffic(),
+      isInternal: false,
     }),
   }).catch(() => {});
 }
@@ -136,7 +147,7 @@ if (checkoutBanner) {
   if (new URLSearchParams(location.search).get("checkout") === "success") {
     checkoutBanner.hidden = false;
     const keyInput = $("#key");
-    if (keyInput) keyInput.focus();
+    if (keyInput) keyInput.focus({ preventScroll: true });
   }
   const dismissBtn = $("#checkout-success-dismiss");
   if (dismissBtn) {
@@ -733,6 +744,7 @@ if ($("#activate"))
       const key = $("#key").value.trim();
       if ((await api("/api/license", {}, key)).pro) {
         sessionStorage.setItem("pro", key);
+        if (checkoutBanner) checkoutBanner.hidden = true;
         $("#message").textContent = "Pro active in this tab.";
       } else $("#message").textContent = "Key not recognised.";
     },

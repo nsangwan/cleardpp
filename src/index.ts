@@ -78,7 +78,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     path = u.pathname,
     q = u.searchParams,
     post = req.method === "POST";
-  if (path === "/api/webhooks/polar") return polarWebhook(req, env, ctx);
+  if (path === "/api/webhooks/polar") return polarWebhook(req, env);
   if (/^\/(?:api\/)?checkout(?:\/(?:pro|polar))?\/?$/.test(path)) {
     if (req.method !== "GET" && req.method !== "HEAD")
       return new Response(null, {
@@ -193,8 +193,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (!post && req.method !== "GET" && req.method !== "HEAD")
     return fail("Method not allowed", 405);
   if (!post) {
-    if (Object.hasOwn(routes, path))
-      return html(page(path, !!env.POLAR_BENEFIT_ID));
+    if (Object.hasOwn(routes, path)) {
+      const markup = page(path, !!env.POLAR_BENEFIT_ID);
+      return html(req.headers.get("X-PiStack-Internal") === "1"
+        ? markup.replace("<html ", "<html data-internal ")
+        : markup);
+    }
     if (path === "/" + key + ".txt") return send(key);
     if (path === "/robots.txt")
       return send(

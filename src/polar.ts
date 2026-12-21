@@ -1,4 +1,4 @@
-import { sendPaid, shouldSkipOpsFetch } from "./opsTelemetry";
+import { shouldSkipOpsFetch } from "./opsTelemetry";
 import { Webhook } from "standardwebhooks";
 import type { Row } from "./samples";
 
@@ -35,7 +35,6 @@ function identifier(value: unknown): value is string {
 export async function polarWebhook(
   req: Request,
   env: Env & { POLAR_WEBHOOK_SECRET?: string },
-  ctx: ExecutionContext,
 ) {
   const status = (status: number) => new Response(null, { status });
   if (req.method !== "POST")
@@ -45,22 +44,26 @@ export async function polarWebhook(
   const secret = env.POLAR_WEBHOOK_SECRET;
   const timestamp = req.headers.get("webhook-timestamp") ?? "";
   if (!secret || !/^[1-9]\d{9}$/.test(timestamp)) return status(401);
-  try {
-    const verifier = secret.startsWith("whsec_")
-      ? new Webhook(secret)
-      : new Webhook(new TextEncoder().encode(secret), { format: "raw" });
-    verifier.verify(
-      bytes,
-      {
-        "webhook-id": req.headers.get("webhook-id") ?? "",
-        "webhook-timestamp": timestamp,
-        "webhook-signature": req.headers.get("webhook-signature") ?? "",
-      },
-      { jsonParse: false },
-    );
-  } catch {
+  const headers = {
+    "webhook-id": req.headers.get("webhook-id") ?? "",
+    "webhook-timestamp": timestamp,
+    "webhook-signature": req.headers.get("webhook-signature") ?? "",
+  };
+  // Before 2026-09-08 Polar signed with the full UTF-8 string, even
+  // for whsec_ secrets. New whsec_ secrets encode the HMAC key in base64.
+  const valid = (raw: boolean) => {
+    try {
+      const verifier = raw
+        ? new Webhook(new TextEncoder().encode(secret), { format: "raw" })
+        : new Webhook(secret);
+      verifier.verify(bytes, headers, { jsonParse: false });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!(secret.startsWith("whsec_") && valid(false)) && !valid(true))
     return status(401);
-  }
 
   let event: Row;
   try {
@@ -96,22 +99,20 @@ export async function polarWebhook(
     )
       return status(400);
     const ledger = env.DPP_DO.getByName("polar-licenses");
-    const paid = await ledger.recordOrder(
+    const purchase =
+      !refunded &&
+      ["purchase", "subscription_create"].includes(order.billing_reason) &&
+      order.total_amount > 0 &&
+      !shouldSkipOpsFetch(req);
+    await ledger.recordOrder(
       order.id,
       order.subscription_id ?? undefined,
       created,
       refunded,
-      !refunded &&
-        ["purchase", "subscription_create"].includes(order.billing_reason) &&
-        order.total_amount > 0 &&
-        !shouldSkipOpsFetch(req),
+      purchase,
     );
-    if (paid)
-      ctx.waitUntil(
-        sendPaid().then(async (ok) => {
-          if (ok) await ledger.acknowledgePaid(order.id);
-        }),
-      );
+    // Replays can drain pending events without reapplying the entitlement.
+    if (purchase && !(await ledger.deliverPaid(order.id))) return status(503);
     return status(200);
   }
   if (!grants.has(event.type)) return status(200);

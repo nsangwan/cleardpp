@@ -95,8 +95,24 @@ export class DppWorkspaceDO extends DurableObject<Env> {
       return true;
     });
   }
-  acknowledgePaid(id: string) {
-    this.sql.exec("DELETE FROM state WHERE k=?", "paid:" + id);
+  // Both alarms and webhook retries enter the same per-order claim.
+  // Only the pending row survives eviction, so a crash leaves it retryable.
+  private sending = new Map<string, Promise<boolean>>();
+  async deliverPaid(id: string): Promise<boolean> {
+    const key = "paid:" + id;
+    if (!this.get(key)) return true;
+    const active = this.sending.get(id);
+    if (active) return active;
+    const attempt = sendPaid().then((ok) => {
+      if (ok) this.sql.exec("DELETE FROM state WHERE k=?", key);
+      return ok;
+    });
+    this.sending.set(id, attempt);
+    try {
+      return await attempt;
+    } finally {
+      this.sending.delete(id);
+    }
   }
   async alarm() {
     // Recover interrupted webhooks and collector outages without asking Polar
@@ -109,7 +125,7 @@ export class DppWorkspaceDO extends DurableObject<Env> {
     for (const { k } of pending) {
       const entry = this.get(k);
       if (!entry || entry.retryAfter > Date.now()) continue;
-      if (await sendPaid()) this.acknowledgePaid(k.slice(5));
+      await this.deliverPaid(k.slice(5));
     }
   }
   revoked(id: string) {

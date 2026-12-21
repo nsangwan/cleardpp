@@ -476,7 +476,7 @@ describe("Frontend conversion UI markers", () => {
     for (const route of ["/", "/pricing", "/eu-battery-passport-qr-checker"]) {
       const html = page(route, true);
       expect(html).toContain('id="checkout-success-banner"');
-      expect(html).toContain("ClearDPP Pro payment received");
+      expect(html).toContain("Activate ClearDPP Pro");
       expect(html).toContain('id="checkout-success-dismiss"');
       expect(html).toContain('data-wise-form="1"');
       expect(html).toContain('name="website"');

@@ -204,6 +204,12 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
   if (
     request &&
     (request.headers.has("x-vitest") ||
+      /playwright|headlesschrome/i.test(
+        request.headers.get("user-agent") ?? "",
+      ) ||
+      /^(?:localhost|.*\.localhost|127(?:\.\d+){3}|\[::1\]|0\.0\.0\.0)\.?$/i.test(
+        new URL(request.url).hostname,
+      ) ||
       request.headers.get("X-PiStack-Internal") === "1" ||
       new URL(request.url).searchParams.get("internal") === "1" ||
       /prefetch|prerender/i.test(
@@ -234,8 +240,6 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
     try {
       const host = new URL(request.url).hostname.toLowerCase();
       if (
-        host === "localhost" ||
-        host === "127.0.0.1" ||
         host === "example.com" ||
         host.endsWith(".example") ||
         host.endsWith(".example.com") ||
@@ -258,7 +262,8 @@ export async function sendPaid(): Promise<boolean> {
     const response = await fetch(OPS_INGEST_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(10000),
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
       body: JSON.stringify({
         app: OPS_APP,
         kind: "funnel",

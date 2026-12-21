@@ -1203,6 +1203,8 @@ it.each([
       .status,
   ).toBe(503);
   await run("GET", { "X-PiStack-Internal": "1" });
+  await run("GET", { "User-Agent": "Playwright/1.60" });
+  await run("GET", { "User-Agent": "Mozilla/5.0 HeadlessChrome/144" });
   await run("GET", { "Sec-Purpose": "prefetch" });
   await run("GET", { "Sec-Purpose": "navigate", Purpose: "prefetch" });
   await run("GET", { "X-Moz": "prefetch" });
@@ -1339,3 +1341,20 @@ it.each([
     expect(stages).toEqual(expected);
   },
 );
+
+it.each(["http://localhost:5105", "http://[::1]", "http://127.0.0.1", origin])("suppresses QA clicks and own-data success on %s", async (host) => {
+  const remote = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  try {
+    const ctx = createExecutionContext();
+    const headers = { "x-ops-capture": "1", "Content-Type": "application/json",
+      "User-Agent": host === origin ? "Playwright" : "Browser" };
+    await worker.fetch(new Request(host + "/checkout/pro", { headers }), env, ctx);
+    await worker.fetch(new Request(host + "/api/verify", {
+      method: "POST", headers, body: JSON.stringify({ row: own }),
+    }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(remote).not.toHaveBeenCalled();
+  } finally {
+    remote.mockRestore();
+  }
+});

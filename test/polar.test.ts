@@ -23,9 +23,9 @@ const send = (
     config,
     createExecutionContext(),
   );
-function signed(body: string, delta = 0) {
+function signed(body: string, delta = 0, signingKey = key) {
   const time = Math.floor(Date.now() / 1000) + delta;
-  const signature = createHmac("sha256", key)
+  const signature = createHmac("sha256", signingKey)
     .update("msg." + time + ".")
     .update(body)
     .digest("base64");
@@ -49,7 +49,11 @@ it("rejects unsigned, unconfigured, altered, stale and future deliveries", async
   expect((await send(body)).status).toBe(401);
   expect((await send(body, signed(body), env)).status).toBe(401);
   expect((await send(body + " ", signed(body))).status).toBe(401);
-  for (const delta of [-360, 360])
+  for (const name of ["webhook-id", "webhook-timestamp", "webhook-signature"])
+    expect((await send(body, { ...signed(body), [name]: "" })).status).toBe(
+      401,
+    );
+  for (const delta of [-301, 302])
     expect((await send(body, signed(body, delta))).status).toBe(401);
 });
 it("limits actual bytes even without content length", async () => {
@@ -66,9 +70,15 @@ it("limits actual bytes even without content length", async () => {
 });
 it("accepts raw Polar and whsec_ keys on byte-exact UTF-8 payloads", async () => {
   const body = ' { "type": "order.paid", "note": "€" }\n';
-  for (const secret of [key, "whsec_" + btoa(key)]) {
+  for (const [secret, signingKey] of [
+    [key + "€", key + "€"],
+    ["whsec_" + btoa(key), key],
+    ["whsec_" + btoa(key), "whsec_" + btoa(key)],
+  ]) {
     const config = { ...env, POLAR_WEBHOOK_SECRET: secret };
-    expect((await send(body, signed(body), config)).status).toBe(200);
+    expect((await send(body, signed(body, 0, signingKey), config)).status).toBe(
+      200,
+    );
   }
 });
 async function deliverGrant(
@@ -346,6 +356,57 @@ it("recovers a pending payment once after an interrupted delivery", async () => 
     expect(await ledger.recordOrder("retry", undefined, 1, false, true)).toBe(
       false,
     );
+  } finally {
+    remote.mockRestore();
+  }
+});
+
+it("commits the order on Ops failure and serializes webhook and alarm retries", async () => {
+  const ledger = env.DPP_DO.getByName("polar-licenses");
+  const body = JSON.stringify({
+    type: "order.paid",
+    data: {
+      id: "ops-retry",
+      product_id: env.POLAR_PRODUCT_ID,
+      product: { organization_id: env.POLAR_ORGANIZATION_ID },
+      created_at: new Date().toISOString(),
+      billing_reason: "purchase",
+      total_amount: 9900,
+      status: "paid",
+      paid: true,
+    },
+  });
+  const retry = () =>
+    send(body, {
+      ...signed(body),
+      "webhook-api-version": "2026-10",
+      "x-ops-capture": "1",
+    });
+  const remote = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValue(new Response(null, { status: 202 }));
+  try {
+    expect((await retry()).status).toBe(503);
+    await runInDurableObject(ledger, (_, state) => {
+      const sql = state.storage.sql;
+      expect(
+        sql.exec("SELECT v FROM state WHERE k='order:ops-retry'").one().v,
+      ).toBe(JSON.stringify({ refunded: false }));
+      sql.exec(
+        "UPDATE state SET v=? WHERE k='paid:ops-retry'",
+        JSON.stringify({ retryAfter: 0 }),
+      );
+    });
+    const [first, second] = await Promise.all([
+      retry(),
+      retry(),
+      runDurableObjectAlarm(ledger),
+    ]);
+    expect([first.status, second.status, (await retry()).status]).toEqual([
+      200, 200, 200,
+    ]);
+    expect(remote).toHaveBeenCalledTimes(2);
   } finally {
     remote.mockRestore();
   }

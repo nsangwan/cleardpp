@@ -85,7 +85,7 @@ it("reveals and dismisses the ?checkout=success banner and focuses #key", async 
     vi.stubGlobal("location", {
       hostname: "dpp.pistacks.com",
       pathname: "/pricing",
-      search: "?checkout=success",
+      search: "?checkout=success&checkout_id=untrusted",
     });
     vi.stubGlobal("navigator", { webdriver: false });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}")));
@@ -124,6 +124,9 @@ it("routes the shared script's legacy beacon to the new collector only in produc
     );
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     expect(fetch.mock.calls[1][1].body).toBe(body);
+    vi.stubGlobal("isInternalTraffic", () => true);
+    navigator.sendBeacon(legacy, body);
+    expect(fetch).toHaveBeenCalledTimes(2);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -156,6 +159,9 @@ it.each(["price", "need_approval", "missing_feature", "dont_trust_output"])(
         stage: "checkout_exit_reason", context: value, route: "/pricing#" + value,
       });
       expect(body).not.toContain("secret");
+      navigator.webdriver = true;
+      prompt.onclick({ target: { closest: () => ({ value }) } });
+      expect(fetch).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }
