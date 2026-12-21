@@ -6,6 +6,7 @@ import {
   handleConfigRequest,
   handleIntentRequest,
   handleLeadRequest,
+  handleSummaryRequest,
 } from "./conversion";
 import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
 import { checkoutUrl, proUpgrade, validatePolarCheckoutUrl } from "./pro";
@@ -124,13 +125,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   )
     return Response.redirect(base + path + u.search, 301);
   if (path === "/api/v1/config") return handleConfigRequest(req, env);
-  if (path === "/api/v1/intent" || path === "/api/v1/lead") {
+  if (path === "/api/v1/summary" || path === "/api/v1/intent" || path === "/api/v1/lead") {
     if (
       post &&
       req.headers.has("Origin") &&
       req.headers.get("Origin") !== u.origin
     )
       return fail("Origin denied", 403);
+    if (path === "/api/v1/summary") return handleSummaryRequest(req, env);
     return path === "/api/v1/intent"
       ? handleIntentRequest(req, env)
       : handleLeadRequest(req, env, ctx);

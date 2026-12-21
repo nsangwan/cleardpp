@@ -128,3 +128,36 @@ it("routes the shared script's legacy beacon to the new collector only in produc
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["price", "need_approval", "missing_feature", "dont_trust_output"])(
+  "records canceled checkout reason %s without query data",
+  async (value) => {
+    vi.resetModules();
+    const prompt = { hidden: true, contains: () => true };
+    const fetch = vi.fn().mockResolvedValue(new Response("{}"));
+    try {
+      vi.stubGlobal("document", Object.assign(new EventTarget(), {
+        querySelector: (s) => s === "#checkout-exit" ? prompt : null,
+        querySelectorAll: () => [],
+      }));
+      vi.stubGlobal("location", {
+        hostname: "cleardpp.pistacks.com",
+        pathname: "/pricing",
+        search: "?checkout=canceled&email=secret@example.com",
+      });
+      vi.stubGlobal("navigator", { webdriver: false });
+      vi.stubGlobal("fetch", fetch);
+      await import("../public/app.js");
+      expect(prompt.hidden).toBe(false);
+      prompt.onclick({ target: { closest: () => ({ value }) } });
+      expect(fetch.mock.calls[0][0]).toBe("https://ops.pistacks.com/v1/event");
+      const body = fetch.mock.calls[0][1].body;
+      expect(JSON.parse(body)).toMatchObject({
+        stage: "checkout_exit_reason", context: value, route: "/pricing#" + value,
+      });
+      expect(body).not.toContain("secret");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

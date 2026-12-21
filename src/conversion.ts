@@ -553,3 +553,49 @@ export async function handleLeadRequest(
     503,
   );
 }
+
+export async function handleSummaryRequest(request: Request, env: Env) {
+  const error = (status: number, error: string) =>
+    conversionJson({ ok: false, error }, status);
+  if (request.method !== "POST") return error(405, "POST required");
+  if (!/^application\/json(?:;|$)/i.test(request.headers.get("content-type") ?? ""))
+    return error(415, "Send JSON.");
+  if (!(await enforcePerIpRateLimit(request, env.INTAKE_LIMIT, "summary", 5, 60000)))
+    return error(429, "Please try again in a minute.");
+
+  let data: unknown;
+  try {
+    const body = await readBoundedUtf8Body(request, 1024);
+    if (body === null) return error(413, "Request too large.");
+    data = JSON.parse(body);
+  } catch {
+    return error(400, "Invalid JSON.");
+  }
+  if (!isPlainObject(data)) return error(422, "Invalid request.");
+  const { email, mode, passed, total } = data;
+  if (typeof email !== "string" || email.length > 254 ||
+      !SINGLE_LINE_RE.test(email) || !EMAIL_RE.test(email) || /[,;<>]/.test(email))
+    return error(422, "Enter a valid email address.");
+  const unit = mode === "single" ? "rules" : mode === "batch" ? "packs" :
+    mode === "check" ? "QR / passport checks" : null;
+  if (!unit || typeof passed !== "number" || typeof total !== "number" ||
+      !Number.isInteger(passed) || !Number.isInteger(total) ||
+      passed < 0 || passed > total || total < 1 ||
+      (mode === "batch" ? total > 25 : total !== (mode === "single" ? 26 : 1)))
+    return error(422, "Run the check again.");
+
+  if (request.headers.get("X-PiStack-Internal") === "1")
+    return conversionJson({ ok: true, dryRun: true }, 200);
+  try {
+    await env.INTAKE_EMAIL.send({
+      from: "intake@pistacks.com",
+      to: "nitin.sngwn@gmail.com",
+      replyTo: email,
+      subject: "ClearDPP check summary requested",
+      text: `Reply to ${email} with this summary:\n\nClearDPP · ${passed} of ${total} ${unit} passed.\n${total - passed} need attention.\nThis check does not publish a passport.`,
+    });
+    return conversionJson({ ok: true }, 202);
+  } catch {
+    return error(503, "Couldn’t request a summary. Please try again.");
+  }
+}

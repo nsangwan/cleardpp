@@ -73,6 +73,64 @@ function hydrateConversionConfig() {
     })
     .catch(() => {});
 }
+function conversionEvent(stage, context) {
+  if (!["cleardpp.pistacks.com", "dpp.pistacks.com"].includes(location.hostname)) return;
+  // Ops aggregates funnel events by route and drops context from its daily counts.
+  fetch("https://ops.pistacks.com/v1/event", {
+    method: "POST",
+    credentials: "omit",
+    keepalive: true,
+    referrerPolicy: "no-referrer",
+    body: JSON.stringify({
+      app: "cleardpp", kind: "funnel", stage, context,
+      route: (location.pathname.startsWith("/01/") ? "/01" : location.pathname) + "#" + context,
+      isInternal: isInternalTraffic(),
+    }),
+  }).catch(() => {});
+}
+const exitPrompt = $("#checkout-exit");
+if (exitPrompt && new URLSearchParams(location.search).get("checkout") === "canceled") {
+  exitPrompt.hidden = false;
+  exitPrompt.onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button || !exitPrompt.contains(button)) return;
+    exitPrompt.textContent = "Thanks for the feedback.";
+    conversionEvent("checkout_exit_reason", button.value);
+  };
+}
+
+function summaryCapture(mode, passed, total) {
+  const panel = $("#capture-" + mode);
+  if (!panel) return;
+  panel.hidden = passed === undefined;
+  if (panel.hidden) {
+    panel.open = false;
+    return;
+  }
+  const form = panel.querySelector("form");
+  const button = form.querySelector("button");
+  const status = form.querySelector('[role="status"]');
+  button.disabled = false;
+  status.textContent = "";
+  form.onsubmit = async function submit(event) {
+    event.preventDefault();
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = "Requesting…";
+    try {
+      const email = form.elements.email.value.trim();
+      const result = await api("/api/v1/summary", { email, mode, passed, total }, null);
+      if (!result.dryRun) conversionEvent("email_capture", mode);
+      if (form.onsubmit !== submit) return;
+      form.reset();
+      status.textContent = result.dryRun ? "Test only. No email sent." : "Requested. Our team will reply by email.";
+    } catch (error) {
+      if (form.onsubmit !== submit) return;
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  };
+}
 const checkoutBanner = $("#checkout-success-banner");
 if (checkoutBanner) {
   if (new URLSearchParams(location.search).get("checkout") === "success") {
@@ -244,6 +302,7 @@ if ($("#batch")) {
     revision++;
     results.replaceChildren();
     summary.textContent = "";
+    summaryCapture("batch");
     offer.hidden = true;
   }
   input.oninput = () => {
@@ -286,6 +345,7 @@ if ($("#batch")) {
           " passed · " +
           failed +
           " failed";
+        summaryCapture("batch", passed, total);
         offer.hidden = false;
         for (const row of data.results) {
           const details = add(results, "details", "");
@@ -356,6 +416,7 @@ if ($("#data")) {
   }
   function update(stage) {
     runTracked = false;
+    summaryCapture("single");
     $("#pro-result").hidden = true;
     $("#score").textContent = "Checking…";
     $("#checks").replaceChildren();
@@ -381,6 +442,7 @@ if ($("#data")) {
           }
           $("#pro-result").hidden = false;
           const count = r.checks.filter((x) => x.status === "pass").length;
+          summaryCapture("single", count, r.checks.length);
           $("#score").textContent = count + " / 26 passed";
           $("#score").className = r.valid ? "" : "fail";
           $("#uri").textContent = r.gs1DigitalLink;
@@ -594,6 +656,7 @@ if ($("#check")) {
       input = $("#input").value.trim(),
       target = $("#result");
     target.replaceChildren();
+    summaryCapture("check");
     $("#check-offer").hidden = true;
     if (!input) return;
     try {
@@ -638,6 +701,7 @@ if ($("#check")) {
         errors.length ? "fail" : "pass",
       );
       track(sample ? "sample_run" : "real_run");
+      summaryCapture("check", errors.length ? 0 : 1, 1);
       if (!sample && !errors.length) track("own_data_success");
       if (r.warnings.length) add(target, "p", r.warnings.join(" "), "warning");
     } catch (e) {

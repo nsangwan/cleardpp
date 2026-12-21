@@ -30,3 +30,18 @@ The Worker verifies Standard Webhooks signatures within five minutes and accepts
 POST `/api/v1/entitlement` with Authorization Bearer and no body or an empty JSON object. It returns only `{"pro":true}` or `{"pro":false}`. The same decision controls bulk publication, monthly allowances and MCP publishing. Private passport tiers still require their own access tokens. Verification, batch checks and client-side exports remain free.
 
 GET `/checkout/pro` or `/api/checkout/pro` redirects to the configured Polar checkout. HEAD checks availability without counting a click. Missing or invalid configuration offers a Wise B2B invoice for HTML requests and returns 503 JSON for API clients. Set the Polar success URL to `https://cleardpp.pistacks.com/pricing?checkout=success`. Order events require the configured product and organization. A full refund blocks the linked order or latest subscription invoice. Partial refunds preserve access. Redeliver grants and related orders for older licenses to populate these links. Use `X-PiStack-Internal: 1` for synthetic HTTP probes.
+
+## Summary requests and checkout feedback
+
+The optional summary form sends only email, check type and totals to POST
+`/api/v1/summary`. The destination-restricted `INTAKE_EMAIL` binding forwards
+a prepared score summary to the team. Reply to the requester from that inbox.
+Internal requests dry-run without delivery. Refund requests open an email
+draft for manual handling.
+
+Use `https://cleardpp.pistacks.com/pricing?checkout=canceled` as the checkout
+cancel return where supported. A selection emits `checkout_exit_reason` and
+successful intake emits `email_capture` to Ops `/v1/event`. The route fragment
+stores the selected reason or check type for daily aggregation. Neither event
+includes the email, input, score or query string. The Ops digest needs separate
+stage support to display these counts.

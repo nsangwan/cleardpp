@@ -487,3 +487,46 @@ describe("Frontend conversion UI markers", () => {
     }
   });
 });
+
+describe("optional check summary", () => {
+  const payload = { mode: "single", email: "test@example.com", passed: 23, total: 26 };
+  function request(data: unknown, origin = BASE) {
+    return new Request(BASE + "/api/v1/summary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify(data),
+    });
+  }
+
+  it("sends only score and reply address to intake and handles delivery failure", async () => {
+    const send = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error());
+    const bindings = makeEnv({ INTAKE_EMAIL: { send } });
+    const { response } = await runWithOpsCapture(request({ ...payload, serial: "private-id" }), bindings);
+    expect(response.status).toBe(202);
+    expect(send.mock.calls[0][0]).toMatchObject({
+      replyTo: payload.email,
+      text: expect.stringContaining("23 of 26 rules passed"),
+    });
+    expect(JSON.stringify(send.mock.calls)).not.toContain("private-id");
+    expect((await runWithOpsCapture(request(payload), bindings)).response.status).toBe(503);
+  });
+
+  it("rejects invalid, cross-origin and rate-limited submissions before delivery", async () => {
+    const bindings = makeEnv();
+    for (const data of [{ email: "a@b.co\nBcc: e@e.co" }, { passed: 27 }, { mode: "unknown" }]) {
+      expect((await runWithOpsCapture(request({ ...payload, ...data }), bindings)).response.status).toBe(422);
+    }
+    expect((await runWithOpsCapture(request(payload, "https://other.example"), bindings)).response.status).toBe(403);
+    const denied = { limit: async () => ({ success: false }) };
+    expect((await runWithOpsCapture(request(payload), makeEnv({ INTAKE_LIMIT: denied, INTAKE_EMAIL: bindings.INTAKE_EMAIL }))).response.status).toBe(429);
+    expect(bindings.INTAKE_EMAIL.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps proof after the workbench and capture before the offer", () => {
+    const home = page("/", true);
+    expect(home.indexOf('class="proof"')).toBeGreaterThan(home.indexOf('id="workbench"'));
+    expect(home).toMatch(/id="capture-single"[\s\S]*id="pro-result"/);
+    expect(home.match(/href="\/01\//g)).toHaveLength(2);
+    expect(page("/security", true)).toContain("W-8BEN-E");
+  });
+});

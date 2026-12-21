@@ -569,3 +569,23 @@ code {
 [hidden] {
   display: none !important;
 }
+.capture, .proof {
+  color: #40554a;
+  font-size: 14px;
+  border-block: 1px solid #daddd4;
+  padding: 16px 0;
+  margin: 20px 0;
+}
+.capture form {
+  margin-top: 14px;
+}
+.proof {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.proof a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
