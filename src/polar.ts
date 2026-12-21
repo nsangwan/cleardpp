@@ -1,4 +1,4 @@
-import { emitOps, OPS_APP } from "./opsTelemetry";
+import { sendPaid, shouldSkipOpsFetch } from "./opsTelemetry";
 import { Webhook } from "standardwebhooks";
 import type { Row } from "./samples";
 
@@ -95,24 +95,23 @@ export async function polarWebhook(
       (order.subscription_id != null && !identifier(order.subscription_id))
     )
       return status(400);
-    const paid = await env.DPP_DO.getByName("polar-licenses").recordOrder(
+    const ledger = env.DPP_DO.getByName("polar-licenses");
+    const paid = await ledger.recordOrder(
       order.id,
       order.subscription_id ?? undefined,
       created,
       refunded,
+      !refunded &&
+        ["purchase", "subscription_create"].includes(order.billing_reason) &&
+        order.total_amount > 0 &&
+        !shouldSkipOpsFetch(req),
     );
-    if (
-      paid &&
-      ["purchase", "subscription_create"].includes(order.billing_reason) &&
-      order.total_amount > 0
-    )
-      emitOps(ctx, req, {
-        app: OPS_APP,
-        kind: "funnel",
-        stage: "checkout_paid",
-        route: "/api/webhooks/polar",
-        context: "pro",
-      });
+    if (paid)
+      ctx.waitUntil(
+        sendPaid().then(async (ok) => {
+          if (ok) await ledger.acknowledgePaid(order.id);
+        }),
+      );
     return status(200);
   }
   if (!grants.has(event.type)) return status(200);

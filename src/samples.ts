@@ -90,6 +90,13 @@ export const samples = [
     testReportRef: "LAB-EV-26",
   },
 ];
+export function isSampleRecord(row: Row) {
+  return samples.some(
+    (s) =>
+      s.gtin === String(row.gtin).padStart(14, "0") && s.serial === row.serial,
+  );
+}
+
 export const demos = samples.filter((sample) => sample !== samples[2]);
 export const supplierFields = [
   "chemistry",

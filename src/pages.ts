@@ -100,26 +100,31 @@ const presets = [
   "Failing DPP-05 record",
   "EV 60 kWh pack",
 ];
-function proButton(checkout: string) {
-  return `<a class="btn upgrade" data-polar-checkout="1" data-upgrade-tier="pro" data-upgrade-cta="post_run_pro" href="${esc(checkout?.trim() || "/pricing")}">Upgrade to Pro · $99/mo ↗</a>`;
+function proButton() {
+  return `<a class="btn upgrade" data-polar-checkout="1" data-upgrade-tier="pro" data-upgrade-cta="post_run_pro" href="/checkout/pro">Upgrade to Pro · $99/mo ↗</a>`;
+}
+
+export function invoiceFallback() {
+  return shell("/checkout/pro", "Request a Wise B2B invoice",
+    `<article><h1>Request a Wise B2B invoice</h1><p>Online checkout is temporarily unavailable. Request ClearDPP Pro at $99/month by bank transfer.</p>${wiseInvoicePanel("checkout")}<a href="/pricing">← Back to pricing</a></article>`, true);
 }
 
 function wiseInvoicePanel(prefix: string) {
   const currencyOptions = BILLING_CURRENCIES.map(
     (ccy) => `<option value="${ccy}">${ccy}</option>`,
   ).join("");
-  return `<details class="wise-panel" id="${prefix}-wise-panel"><summary data-upgrade-cta="wise_invoice_toggle" data-upgrade-tier="wise_invoice">Need a multi-currency Wise B2B invoice? Request an invoice in EUR, GBP, USD, or CAD</summary><form class="wise-form" data-wise-form="1" id="${prefix}-wise-form"><p>We send a Wise Business invoice payable by local bank transfer (SEPA, Faster Payments, ACH, or EFT) within 1 business day.</p><div class="wise-grid"><label>Work email<input name="email" type="email" required autocomplete="email" placeholder="compliance@importer.eu"></label><label>Company or importer<input name="company" type="text" required maxlength="120" autocomplete="organization" placeholder="Nordic Mobility GmbH"></label></div><div class="wise-grid"><label>Plan<select name="plan"><option value="pro">ClearDPP Pro — $99/mo</option><option value="team">ClearDPP Team — $249/mo</option><option value="enterprise">OEM / Enterprise — custom</option></select></label><label>Billing currency<select name="currency">${currencyOptions}</select></label></div><label>Notes (optional)<textarea name="notes" rows="2" maxlength="1000" placeholder="Monthly battery pack volume, VAT ID, or billing contact"></textarea></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="hp-field"><div class="wise-actions"><button type="submit" class="secondary">Send Wise invoice request</button><p class="wise-status" role="status" aria-live="polite"></p></div></form></details>`;
+  return `<details${prefix === "checkout" ? " open" : ""} class="wise-panel" id="${prefix}-wise-panel"><summary data-upgrade-cta="wise_invoice_toggle" data-upgrade-tier="wise_invoice">Need a multi-currency Wise B2B invoice? Request an invoice in EUR, GBP, USD, or CAD</summary><form class="wise-form" data-wise-form="1" id="${prefix}-wise-form"><p>We send a Wise Business invoice payable by local bank transfer (SEPA, Faster Payments, ACH, or EFT) within 1 business day.</p><div class="wise-grid"><label>Work email<input name="email" type="email" required autocomplete="email" placeholder="compliance@importer.eu"></label><label>Company or importer<input name="company" type="text" required maxlength="120" autocomplete="organization" placeholder="Nordic Mobility GmbH"></label></div><div class="wise-grid"><label>Plan<select name="plan"><option value="pro">ClearDPP Pro — $99/mo</option><option value="team">ClearDPP Team — $249/mo</option><option value="enterprise">OEM / Enterprise — custom</option></select></label><label>Billing currency<select name="currency">${currencyOptions}</select></label></div><label>Notes (optional)<textarea name="notes" rows="2" maxlength="1000" placeholder="Monthly battery pack volume, VAT ID, or billing contact"></textarea></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="hp-field"><div class="wise-actions"><button type="submit" class="secondary">Send Wise invoice request</button><p class="wise-status" role="status" aria-live="polite"></p></div></form></details>`;
 }
 
-function checkerResult(checkout: string) {
-  return `<div id="result" role="status"></div><aside hidden id="check-offer"><h3>Publish your own GS1 QR links</h3><p>Compile up to 50 battery passports per request from CSV or JSON with ClearDPP Pro.</p>${proButton(checkout)}${wiseInvoicePanel("check")}</aside>`;
+function checkerResult() {
+  return `<div id="result" role="status"></div><aside hidden id="check-offer"><h3>Publish your own GS1 QR links</h3><p>Compile up to 50 battery passports per request from CSV or JSON with ClearDPP Pro.</p>${proButton()}${wiseInvoicePanel("check")}</aside>`;
 }
 
-function bench(index: number, checkout: string, carbon: boolean, path: string) {
+function bench(index: number, carbon: boolean, path: string) {
   const diagnostic = diagnostics[path];
   const order = presets.map((_, i) => i);
   if (diagnostic) order.unshift(...order.splice(index, 1));
-  const offer = proUpgrade(checkout);
+  const offer = proUpgrade();
   const r = samples[index],
     keys = Object.keys(r),
     starts = [0, 5, 11, 22, 28, 32, 39, 42];
@@ -132,7 +137,7 @@ function bench(index: number, checkout: string, carbon: boolean, path: string) {
 <textarea id="batch-input" aria-label="Batch CSV or JSON" placeholder="model,gtin,serial,…"></textarea>
 <button id="batch-run">Verify batch →</button>
 <p id="batch-summary" role="status"></p><div id="batch-results"></div>
-<aside hidden id="batch-offer"><h3>${offer.plan}</h3><p>Collect corrections with supplier links, then publish up to 50 packs per request with hosted GS1 QR links.</p>${proButton(checkout)}${wiseInvoicePanel("batch")}</aside>
+<aside hidden id="batch-offer"><h3>${offer.plan}</h3><p>Collect corrections with supplier links, then publish up to 50 packs per request with hosted GS1 QR links.</p>${proButton()}${wiseInvoicePanel("batch")}</aside>
 </article>
 <div id="single"><div class="presets" role="group" aria-label="Load and verify a sample">${order.map((i) => `<button type="button" data-preset="${i}" aria-controls="data verification">${i === 2 ? "Load" : "Load &amp; verify"} ${i === index && diagnostic ? diagnostic.preset : presets[i]}<span>${i === 2 ? "See remediation →" : "26/26 PASS →"}</span></button>`).join("")}</div>
 <div class="grid"><article><div class="bar"><h3>Battery data</h3><button id="importBtn" class="secondary">↑ Import data</button></div>
@@ -147,11 +152,11 @@ ${path === generator ? '<button class="secondary" id="svg" disabled>Download SVG
 <p>Compile to publish public fields at the QR address. Save your private access tokens after publishing. Samples are already live.</p>
 <button id="compile">Compile & publish →</button><div id="output"></div><p><a id="demo" href="${link(r)}">Open live sample ↗</a></p>
 <aside hidden id="pro-result"><h3>${offer.plan}</h3><p id="pro-context" class="pro-context" hidden></p>${diagnostic ? `<p>${diagnostic.benefit}</p>` : ""}<ul>${offer.deliverables.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
-${proButton(checkout)}${wiseInvoicePanel("result")}</aside></article></div></div>
+${proButton()}${wiseInvoicePanel("result")}</aside></article></div></div>
 <script type="application/json" id="samples">${JSON.stringify(samples)}</script></section>`;
 }
 const anchor = `<section class="note"><h2>What changes on 18 February 2027?</h2><p>Under <a href="https://eur-lex.europa.eu/eli/reg/2023/1542/oj/eng">Regulation (EU) 2023/1542, Article 77 and Annex XIII</a>, every EV and LMT battery placed on the market or put into service from this date needs a passport. That includes e-bikes and e-scooters with no kWh minimum. Industrial batteries qualify above 2 kWh. Exactly 2 kWh falls outside this threshold.</p><p>Prepare identifiers and supplier evidence before import. The <a href="https://single-market-economy.ec.europa.eu/single-market/digital-product-passport_en">European Commission timeline</a> lists 20 July 2026 as the EU DPP Registry operational date. Review filing arrangements under <a href="https://eur-lex.europa.eu/eli/reg_impl/2026/1778/oj/eng">Regulation (EU) 2026/1778</a> against the current filing interface. A successful check does not guarantee customs release.</p></section>`;
-export function page(path: string, checkout: string, polar: boolean) {
+export function page(path: string, polar: boolean) {
   const title = routes[path] || "Supplier submission",
     carbon = path === "/battery-carbon-footprint-dpp-checker",
     ev = path === "/ev-battery-passport-validator" || path === regulation,
@@ -175,7 +180,7 @@ export function page(path: string, checkout: string, polar: boolean) {
     );
   if (path === oem)
     body = `<p>Issue one passport per serial number for EU e-bike OEMs, battery pack assemblers and BESS importers preparing for 18 February 2027.</p>
-<div class="grid"><article><small>SELF-SERVE</small><h2>${proUpgrade().plan}</h2><p>Publish unlimited passports on ClearDPP. Compile up to 50 packs per request with a Bearer key.</p><a class="btn upgrade" data-ops-upgrade="b2b-oem-api" href="${esc(checkout?.trim() || "/pricing")}">Start self-serve Pro ↗</a></article>
+<div class="grid"><article><small>SELF-SERVE</small><h2>${proUpgrade().plan}</h2><p>Publish unlimited passports on ClearDPP. Compile up to 50 packs per request with a Bearer key.</p><a class="btn upgrade" data-ops-upgrade="b2b-oem-api" href="/checkout/pro">Start self-serve Pro ↗</a></article>
 <article><small>OEM LICENSING</small><h2>OEM Volume / White-Label Pilot</h2><p>Discuss branding, resolver requirements and rollout. Include monthly volume, battery categories and your target launch date.</p><a class="secondary" href="mailto:hello@pistacks.com?subject=ClearDPP%20OEM%20Pilot">Email hello@pistacks.com ↗</a></article></div>
 <article><h2>From cell supplier to printed label</h2><ol>
 <li>Invite cell makers via POST /api/invite. Each zero-login supplier portal at <code>/supplier/:token</code> accepts one declaration and expires after seven days.</li>
@@ -183,7 +188,7 @@ export function page(path: string, checkout: string, polar: boolean) {
 <li>Print the returned SVG QR. Hosted resolvers at <code>/01/:gtin/21/:serial</code> serve the public passport while restricted tiers require access tokens.</li></ol>
 <a href="/docs">Read integration docs ↗</a></article>${anchor}`;
   else if (path === "/pricing")
-    body = `<div class="grid"><article><h2>Free</h2><h3>$0 / month</h3><p>2 published passports per month per network, unlimited checks, live GS1 checker, supplier links and 2 AI attempts.</p><a href="/#workbench">Start compiling →</a></article><article><h2>ClearDPP Pro</h2><h3>$99 / month</h3><p>Unlimited passports with hosted GS1 resolution, CSV and JSON bulk publishing, 100 AI extractions per month and unlimited MCP compilations.</p><a class="btn upgrade" data-polar-checkout="1" data-upgrade-tier="pro" data-upgrade-cta="pricing_pro" href="${esc(checkout?.trim() || "/pricing")}">${polar ? "Subscribe with Polar ↗" : "Request activation ↗"}</a>${wiseInvoicePanel("pricing")}</article></div><article id="license-activation"><h3>${polar ? "Polar license" : "Pro access key"}</h3><input id="key" type="password" placeholder="Key for this browser tab"><button id="activate">Validate key</button><p id="message"></p></article>`;
+    body = `<div class="grid"><article><h2>Free</h2><h3>$0 / month</h3><p>2 published passports per month per network, unlimited checks, live GS1 checker, supplier links and 2 AI attempts.</p><a href="/#workbench">Start compiling →</a></article><article><h2>ClearDPP Pro</h2><h3>$99 / month</h3><p>Unlimited passports with hosted GS1 resolution, CSV and JSON bulk publishing, 100 AI extractions per month and unlimited MCP compilations.</p><a class="btn upgrade" data-polar-checkout="1" data-upgrade-tier="pro" data-upgrade-cta="pricing_pro" href="/checkout/pro">${polar ? "Subscribe with Polar ↗" : "Request activation ↗"}</a>${wiseInvoicePanel("pricing")}</article></div><article id="license-activation"><h3>${polar ? "Polar license" : "Pro access key"}</h3><input id="key" type="password" placeholder="Key for this browser tab"><button id="activate">Validate key</button><p id="message"></p></article>`;
   else if (path === "/docs")
     body = `<article><h2>From pack data to QR</h2><p>Use the <a href="/template.csv">CSV template</a> with GTIN and CN stored as text. POST 1–25 rows to /api/v1/batch-verify as text/csv with headers or an application/json array for a summary and ordered results without publication. POST a JSON row to /api/verify for a preview or /api/compile to publish. Pro accepts up to 50 records in a rows array. Send a Pro key as a Bearer token.</p><p>Scan the <a href="${link(samples[0])}">Berlin demo</a> or request application/ld+json. Add ?tier=legitimate_interest or ?tier=authority and the corresponding Bearer token. Demos expose all tiers. SHA-256 covers the compact public response. The supplier hash covers the declared supplier fields.</p><p>ClearDPP uses a local W3C JSON-LD vocabulary inspired by DIN DKE SPEC 99100 and a GS1 Digital Link (ISO/IEC 18975) profile. Batched links use the ClearDPP serial-first route. Check qualifier order with external resolvers. The EU DPP Registry export is a draft, not an official schema or filing.</p><h2>MCP integration</h2><p>Connect via Streamable HTTP at ${base}/mcp. Call tools/list for schemas. Verification and compilation publishes the public tier and uses the same quota as the web app.</p></article>${anchor}`;
   else if (path === "/privacy")
@@ -196,14 +201,14 @@ export function page(path: string, checkout: string, polar: boolean) {
     path === "/eu-battery-passport-qr-checker" ||
     path === "/gs1-digital-link-dpp-validator"
   )
-    body = `<article><label>Paste the URL from a QR scan or a JSON-LD passport<textarea id="input" placeholder="${link(samples[0])}"></textarea></label><button id="check">Check now →</button> <button class="secondary" id="example">Try sample</button>${checkerResult(checkout)}</article>${anchor}`;
+    body = `<article><label>Paste the URL from a QR scan or a JSON-LD passport<textarea id="input" placeholder="${link(samples[0])}"></textarea></label><button id="check">Check now →</button> <button class="secondary" id="example">Try sample</button>${checkerResult()}</article>${anchor}`;
   else
     return shell(
       path,
       title,
       `<section class="hero"><div><small><i></i> REGULATION (EU) 2023/1542</small><h1>${path === "/" ? "EU Battery Passport<br>Compiler" : esc(title)}<span>.</span></h1><p>${diagnostics[path]?.intro ?? `${intro} Verify 26 EU 2023/1542 battery passport rules, including GS1 Digital Link and GTIN Mod-10. Choose a sample for a live QR preview, then compile tiered JSON-LD for 18 Feb 2027.`}</p><div class="actions"><a class="btn" href="#workbench">Try a live sample ↓</a><a class="secondary" href="/eu-battery-passport-qr-checker">Check a QR link ↗</a></div></div><img src="/battery.svg" alt="Exploded view of a battery pack and its QR carrier"></section>
-<div class="deadline"><strong>18 FEB 2027</strong> <span>Passport deadline for EV, all LMT and industrial batteries over 2 kWh</span><a href="/docs">Article 77 ↗</a></div>${bench(index, checkout, carbon, path)}
-${path === regulation ? `<article><h2>Public JSON-LD validator</h2><label>Check structure and identifiers<textarea id="input">${esc(JSON.stringify(documents(samples[index]).tiers.public, null, 2))}</textarea></label><button id="check">Validate JSON-LD</button> <button class="secondary" id="example">Try EV sample</button>${checkerResult(checkout)}</article>` : ""}
+<div class="deadline"><strong>18 FEB 2027</strong> <span>Passport deadline for EV, all LMT and industrial batteries over 2 kWh</span><a href="/docs">Article 77 ↗</a></div>${bench(index, carbon, path)}
+${path === regulation ? `<article><h2>Public JSON-LD validator</h2><label>Check structure and identifiers<textarea id="input">${esc(JSON.stringify(documents(samples[index]).tiers.public, null, 2))}</textarea></label><button id="check">Validate JSON-LD</button> <button class="secondary" id="example">Try EV sample</button>${checkerResult()}</article>` : ""}
 ${anchor}`,
     );
   return shell(path, title, `<h1 class="sub">${esc(title)}</h1>${body}`);

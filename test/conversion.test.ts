@@ -75,7 +75,7 @@ describe("GET /api/v1/config", () => {
     expect(body).toEqual({
       ok: true,
       checkout: {
-        pro: env.POLAR_CHECKOUT_URL,
+        pro: "https://cleardpp.pistacks.com/checkout/pro",
       },
       currencies: ["EUR", "GBP", "USD", "CAD"],
       billing: {
@@ -122,7 +122,7 @@ describe("GET /api/v1/config", () => {
 });
 
 describe("POST /api/v1/intent", () => {
-  it("records upgrade_click telemetry cleanly to pistack-ops", async () => {
+  it("accepts legacy intent without counting a checkout redirect", async () => {
     const testEnv = makeEnv();
     const req = new Request(`${BASE}/api/v1/intent`, {
       method: "POST",
@@ -143,17 +143,9 @@ describe("POST /api/v1/intent", () => {
     expect(await response.json()).toEqual({
       ok: true,
       action: "upgrade_click",
-      recorded: true,
+      recorded: false,
     });
-    const funnelEvents = opsEvents.filter((e) => e.kind === "funnel");
-    expect(funnelEvents).toHaveLength(1);
-    expect(funnelEvents[0]).toMatchObject({
-      app: "cleardpp",
-      kind: "funnel",
-      stage: "upgrade_click",
-      route: "/api/v1/intent",
-      context: "pro:post_export_pro:EUR",
-    });
+    expect(opsEvents).toHaveLength(0);
   });
 
   it("skips telemetry when X-PiStack-Internal: 1 is present", async () => {
@@ -482,7 +474,7 @@ describe("POST /api/v1/lead", () => {
 describe("Frontend conversion UI markers", () => {
   it("renders ?checkout=success banner and Wise B2B invoice intake on workbench and pricing pages", () => {
     for (const route of ["/", "/pricing", "/eu-battery-passport-qr-checker"]) {
-      const html = page(route, "https://buy.polar.sh/polar_cl_test", true);
+      const html = page(route, true);
       expect(html).toContain('id="checkout-success-banner"');
       expect(html).toContain("ClearDPP Pro payment received");
       expect(html).toContain('id="checkout-success-dismiss"');
@@ -491,7 +483,7 @@ describe("Frontend conversion UI markers", () => {
       for (const ccy of BILLING_CURRENCIES) {
         expect(html).toContain(`<option value="${ccy}">${ccy}</option>`);
       }
-      expect(html).toContain('href="https://buy.polar.sh/polar_cl_test"');
+      expect(html).toContain('href="/checkout/pro"');
     }
   });
 });

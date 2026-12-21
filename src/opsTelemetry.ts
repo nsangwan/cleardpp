@@ -18,6 +18,8 @@ export type OpsEventPayload =
       stage:
         | "pageview"
         | "real_run"
+        | "own_data_success"
+        | "sample_run"
         | "mcp_call"
         | "upgrade_click"
         | "lead_intent"
@@ -205,9 +207,9 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
       request.headers.get("X-PiStack-Internal") === "1" ||
       new URL(request.url).searchParams.get("internal") === "1" ||
       /prefetch|prerender/i.test(
-        request.headers.get("sec-purpose") ||
-          request.headers.get("purpose") ||
-          "",
+        ["sec-purpose", "purpose", "x-purpose", "x-moz"]
+          .map((name) => request.headers.get(name))
+          .join(" "),
       ))
   ) {
     return true;
@@ -247,6 +249,29 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
     }
   }
   return false;
+}
+
+// Only invoked for signed, product-matched first purchases. Do not forward
+// webhook headers or classify the payment provider as a visitor.
+export async function sendPaid(): Promise<boolean> {
+  try {
+    const response = await fetch(OPS_INGEST_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({
+        app: OPS_APP,
+        kind: "funnel",
+        stage: "checkout_paid",
+        route: "/api/webhooks/polar",
+        context: "pro",
+        isBot: false,
+      }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function reportOps(

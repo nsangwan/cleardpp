@@ -99,7 +99,9 @@ it("encodes the canonical GS1 resolver in the sample QR", () => {
 
 it("serves canonical pages and assets on the new host", async () => {
   const html = await (await exports.default.fetch(origin + "/")).text();
-  expect(html).toContain('rel="canonical" href="https://cleardpp.pistacks.com/"');
+  expect(html).toContain(
+    'rel="canonical" href="https://cleardpp.pistacks.com/"',
+  );
   expect(html).toContain('href="https://pistacks.com"');
   expect(html).toContain('src="https://ops.pistacks.com/beacon.js"');
   expect((await exports.default.fetch(origin + "/app.js")).status).toBe(200);
@@ -139,18 +141,19 @@ async function captureFriction(
   }
 }
 
-it("friction telemetry preserves the first MCP Digital Link error", async () => {
+it("rejects invalid MCP links before funnel or friction telemetry", async () => {
   const uri = "http://g.org/01/96385074/21/!";
-  const event = await captureFriction("/mcp", {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name: "validate_gs1_digital_link", arguments: { uri } },
-  });
-  expect(event).toMatchObject({
-    rule: "DPP-05",
-    message: validateGs1DigitalLink(uri).errors[0],
-  });
+  const event = await captureFriction(
+    "/mcp",
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "validate_gs1_digital_link", arguments: { uri } },
+    },
+    true,
+  );
+  expect(event).toBeUndefined();
 });
 
 it("friction telemetry preserves the first failed passport check", async () => {
@@ -386,7 +389,7 @@ it("returns actionable Polar and Wise links for unpaid bulk", async () => {
   expect(await response.json()).toMatchObject({
     _meta: {
       upgrade: {
-        checkoutUrl: env.POLAR_CHECKOUT_URL,
+        checkoutUrl: origin + "/checkout/pro",
         checkoutRoute: origin + "/checkout/pro",
         wiseInvoiceUrl: origin + "/pricing#pricing-wise-panel",
       },
@@ -478,6 +481,15 @@ tools.forEach((t, i) =>
 const callTool = async (name: string, args: unknown) =>
   (await rpc("tools/call", { name, arguments: args })).result;
 
+async function invalidParams(name: string, args: unknown) {
+  const { result, error } = await rpc("tools/call", { name, arguments: args });
+  expect(result).toBeUndefined();
+  expect(error.code).toBe(-32602);
+  expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pro");
+  expect(error.data.repairHint).toBeTruthy();
+  return error.data;
+}
+
 it.each([
   "url",
   "digital_link",
@@ -535,12 +547,11 @@ it.each([
   "https://[fc12::1]/01/04260731420010/21/EBIKE-2027-001",
   "https://[ff02::1]/01/04260731420010/21/EBIKE-2027-001",
 ])("MCP strictly rejects unsafe resolver %s with DPP-05", async (badUri) => {
-  const result = await callTool("validate_gs1_digital_link", { uri: badUri });
-  expect(result.isError).toBe(true);
-  expect(result.structuredContent.valid).toBe(false);
-  expect(result.structuredContent.errors).toContain(
-    "Use an HTTPS resolver without credentials.",
-  );
+  const result = await invalidParams("validate_gs1_digital_link", {
+    uri: badUri,
+  });
+  expect(result.valid).toBe(false);
+  expect(result.errors).toContain("Use an HTTPS resolver without credentials.");
 });
 
 it("MCP does not strip userinfo when composing resolverUrl + gtin + serial", async () => {
@@ -548,13 +559,12 @@ it("MCP does not strip userinfo when composing resolverUrl + gtin + serial", asy
     "https://user:pass@dpp.pistacks.com",
     "https://@dpp.pistacks.com",
   ]) {
-    const result = await callTool("validate_gs1_digital_link", {
+    const result = await invalidParams("validate_gs1_digital_link", {
       resolverUrl,
       gtin: r.gtin,
       serial: r.serial,
     });
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.errors).toContain(
+    expect(result.errors).toContain(
       "Use an HTTPS resolver without credentials.",
     );
   }
@@ -579,8 +589,12 @@ it.each([
   [{ gtin: "12345" }, "DPP-01 (gtin)"],
   [{ serial: "bad/serial" }, "DPP-03 (serial)"],
 ])("MCP prioritizes the identifier failure for %j", async (fields, hint) => {
-  const result = await callTool(tools[0].name, { ...r, ...fields });
-  expect(result.structuredContent.repairHint).toContain(hint);
+  const args = { ...r, ...fields };
+  const data =
+    "gtin" in fields
+      ? await invalidParams(tools[0].name, args)
+      : (await callTool(tools[0].name, args)).structuredContent;
+  expect(data.repairHint).toContain(hint);
 });
 
 it("directs unknown tools to discovery and invalid scope to a scope example", async () => {
@@ -603,12 +617,11 @@ it("MCP normalizes GTIN hyphens/spaces and product_gtin alias while preserving D
   expect(ok.isError).toBe(false);
   expect(ok.structuredContent.qrSvg).toEqual(compile(r).qrSvg);
 
-  const badLen = await callTool("verify_and_compile_battery_passport", {
+  const badLen = await invalidParams("verify_and_compile_battery_passport", {
     ...rest,
     product_gtin: "123-456-789",
   });
-  expect(badLen.isError).toBe(true);
-  expect(badLen.structuredContent.checks[0]).toMatchObject({
+  expect(badLen.checks[0]).toMatchObject({
     id: "DPP-01",
     status: "fail",
   });
@@ -660,9 +673,9 @@ it.each([
     const params = { name: tools[1].name, arguments: args };
     const { error } = await rpc("tools/call", params);
     expect(error.code).toBe(-32602);
-    expect(error.data._meta.upgrade.checkoutUrl).toBe(env.POLAR_CHECKOUT_URL);
+    expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pro");
     expect(error.data.repairHint).toContain(link(r));
-    expect(error.data.repairHint).toContain(env.POLAR_CHECKOUT_URL);
+    expect(error.data.repairHint).toContain(origin + "/checkout/pro");
     expect(error.data.repairHint).toContain(
       origin + "/pricing#pricing-wise-panel",
     );
@@ -682,20 +695,23 @@ it.each([
   { serial: "A" },
   { gtin: r.gtin },
   { rows: [r, { gtin: "  ", serial: "A" }] },
-])("rejects incomplete passport identifiers before metering %j", async (args) => {
-  const params = { name: tools[0].name, arguments: args };
-  const { error } = await rpc("tools/call", params);
-  expect(error.code).toBe(-32602);
-  expect(error.data.repairHint).toContain("gtin and serial");
-  expect(error.data._meta.upgrade.checkoutUrl).toBe(env.POLAR_CHECKOUT_URL);
-  expect(
-    await captureFriction(
-      "/mcp",
-      { jsonrpc: "2.0", id: 1, method: "tools/call", params },
-      true,
-    ),
-  ).toBeUndefined();
-});
+])(
+  "rejects incomplete passport identifiers before metering %j",
+  async (args) => {
+    const params = { name: tools[0].name, arguments: args };
+    const { error } = await rpc("tools/call", params);
+    expect(error.code).toBe(-32602);
+    expect(error.data.repairHint).toContain("gtin and serial");
+    expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pro");
+    expect(
+      await captureFriction(
+        "/mcp",
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params },
+        true,
+      ),
+    ).toBeUndefined();
+  },
+);
 
 it.each([0, 2])("rejects empty arguments for tool %i", async (i) => {
   expect(
@@ -711,13 +727,12 @@ it.each([0, 2])("rejects empty arguments for tool %i", async (i) => {
 it.each(["@id", "gs1DigitalLink"])(
   "fails DPP-05 for an unsafe gs1_url when %s is null",
   async (field) => {
-    const result = await callTool(tools[0].name, {
+    const result = await invalidParams(tools[0].name, {
       ...r,
       [field]: null,
       gs1_url: "http://bad.test",
     });
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.checks).toContainEqual(
+    expect(result.checks).toContainEqual(
       expect.objectContaining({ id: "DPP-05", status: "fail" }),
     );
   },
@@ -729,9 +744,8 @@ it("preserves strict checks and gives repair hints on both DPP-05 paths", async 
     [tools[1].name, { gs1_digital_link_url: bad }],
     [tools[0].name, { ...r, gs1DigitalLink: bad }],
   ] as const) {
-    const result = await callTool(name, args);
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.repairHint).toContain(link(r));
+    const result = await invalidParams(name, args);
+    expect(result.repairHint).toContain(link(r));
   }
 });
 
@@ -837,8 +851,8 @@ it.each([
     );
 });
 
-it("offers Pro in the verification card with checkout or pricing fallback", () => {
-  const html = page("/", "", false);
+it("offers first-party checkout in the verification card", () => {
+  const html = page("/", false);
   expect(html.match(/data-preset=/g)).toHaveLength(4);
   const card = html.split('id="verification"')[1].split("</article>")[0];
   expect(card).toContain('hidden id="pro-result"');
@@ -847,9 +861,11 @@ it("offers Pro in the verification card with checkout or pricing fallback", () =
   expect(card).toContain("50 packs per request");
   expect(card).toContain("100 Workers AI");
   expect(card).toContain("https://cleardpp.pistacks.com/mcp");
-  expect(card).toContain('data-upgrade-cta="post_run_pro" href="/pricing"');
-  expect(page("/", "https://checkout.example/pay", true)).toContain(
-    'data-upgrade-cta="post_run_pro" href="https://checkout.example/pay"',
+  expect(card).toContain(
+    'data-upgrade-cta="post_run_pro" href="/checkout/pro"',
+  );
+  expect(page("/", true)).toContain(
+    'data-upgrade-cta="post_run_pro" href="/checkout/pro"',
   );
 });
 
@@ -871,7 +887,7 @@ it.each([r, samples[2]])(
     expect(result.structuredContent.proUpgrade).toMatchObject({
       plan: "ClearDPP Pro ($99/mo)",
       mcpEndpoint: "https://cleardpp.pistacks.com/mcp",
-      checkoutUrl: env.POLAR_CHECKOUT_URL || "https://cleardpp.pistacks.com/pricing",
+      checkoutUrl: origin + "/checkout/pro",
       deliverables: expect.arrayContaining([
         expect.stringContaining("Bearer-authenticated"),
       ]),
@@ -959,11 +975,11 @@ it.each([
     expect(await (await get(file)).text()).toContain(
       "https://cleardpp.pistacks.com" + route,
     );
-  const html = page(route, "https://checkout.example/pay", true);
+  const html = page(route, true);
   expect(html).toContain("ClearDPP Pro ($99/mo)");
   if (index === -1) {
     expect(html).toContain(
-      'data-ops-upgrade="b2b-oem-api" href="https://checkout.example/pay"',
+      'data-ops-upgrade="b2b-oem-api" href="/checkout/pro"',
     );
     expect(html).toContain("mailto:hello@pistacks.com");
   } else {
@@ -981,14 +997,14 @@ it.each([
     ["check-offer", "batch-offer", "pro-result"],
   ],
 ] as const)("offers checkout after each result on %s", (route, ids) => {
-  const html = page(route, "https://buy.polar.sh/test", true);
+  const html = page(route, true);
   expect(html).toMatch(
     /defer src="\/app.js".*defer src="https:\/\/ops.pistacks.com\/beacon.js"/,
   );
   for (const id of ids) {
     const offer = html.split(`id="${id}"`)[1]?.split("</aside>")[0];
     expect(offer).toContain(
-      'data-upgrade-cta="post_run_pro" href="https://buy.polar.sh/test"',
+      'data-upgrade-cta="post_run_pro" href="/checkout/pro"',
     );
     expect(offer).toContain("$99/mo");
   }
@@ -1019,7 +1035,7 @@ it("serves GET, HEAD and OPTIONS /.well-known/mcp/server-card.json with CORS and
     },
     pricing: {
       proPlan: "ClearDPP Pro ($99/mo)",
-      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      checkoutUrl: origin + "/checkout/pro",
       pricingUrl: origin + "/pricing",
       wiseInvoiceUrl: origin + "/pricing#pricing-wise-panel",
     },
@@ -1047,14 +1063,16 @@ it("/llms.txt surfaces MCP endpoint, server-card, Polar checkout and Wise B2B in
   const text = await (await get("/llms.txt")).text();
   expect(text).toContain(origin + "/mcp");
   expect(text).toContain(origin + "/.well-known/mcp/server-card.json");
-  expect(text).toContain(env.POLAR_CHECKOUT_URL);
+  expect(text).toContain(origin + "/checkout/pro");
   expect(text).toContain(origin + "/pricing#pricing-wise-panel");
 });
 
 it.each([
   { input: { uri: link(r) } },
   { payload: JSON.stringify({ url: `[QR](${link(r)})` }) },
-  { arguments: { digital_link: "`" + link(r).replace(/^https:\/\//, "") + "`" } },
+  {
+    arguments: { digital_link: "`" + link(r).replace(/^https:\/\//, "") + "`" },
+  },
   { passport: { gs1DigitalLink: `<${link(r)}>` } },
   link(r),
 ])(
@@ -1067,30 +1085,35 @@ it.each([
       gtin: r.gtin,
       serial: r.serial,
       proUpgrade: {
-        checkoutUrl: env.POLAR_CHECKOUT_URL,
+        checkoutUrl: origin + "/checkout/pro",
       },
     });
   },
 );
 
 it.each([
-  { input: { uri: "[bad](http://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)" } },
-  { payload: { url: "[creds](https://user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)" } },
+  {
+    input: {
+      uri: "[bad](http://dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)",
+    },
+  },
+  {
+    payload: {
+      url: "[creds](https://user:pass@dpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001)",
+    },
+  },
   { arguments: { uri: "`127.0.0.1/01/04260731420010/21/EBIKE-2027-001`" } },
   { uri: "<https://10.0.0.1/01/04260731420010/21/EBIKE-2027-001>" },
   { uri: "[local](https://[::1]/01/04260731420010/21/EBIKE-2027-001)" },
 ])(
   "MCP validate_gs1_digital_link still rejects unsafe wrapped/markdown URI %j with DPP-05",
   async (args) => {
-    const result = await callTool("validate_gs1_digital_link", args);
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.valid).toBe(false);
-    expect(result.structuredContent.errors).toContain(
+    const result = await invalidParams("validate_gs1_digital_link", args);
+    expect(result.valid).toBe(false);
+    expect(result.errors).toContain(
       "Use an HTTPS resolver without credentials.",
     );
-    expect(result.structuredContent.proUpgrade.checkoutUrl).toBe(
-      env.POLAR_CHECKOUT_URL,
-    );
+    expect(result._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pro");
   },
 );
 
@@ -1181,6 +1204,18 @@ it.each([
   ).toBe(503);
   await run("GET", { "X-PiStack-Internal": "1" });
   await run("GET", { "Sec-Purpose": "prefetch" });
+  await run("GET", { "Sec-Purpose": "navigate", Purpose: "prefetch" });
+  await run("GET", { "X-Moz": "prefetch" });
+  const disabled = Object.assign({}, env, { POLAR_CHECKOUT_URL: "" });
+  const fallback = await run("GET", { Accept: "text/html" }, disabled);
+  expect(fallback.status).toBe(200);
+  const markup = await fallback.text();
+  expect(markup).toContain("Wise B2B invoice");
+  expect(markup).toContain("data-wise-form");
+  expect(markup).toContain('href="/pricing">← Back');
+  const api = await run("GET", { Accept: "application/json" }, disabled);
+  expect(api.status).toBe(503);
+  expect(await api.json()).toHaveProperty("error");
   expect(events).toEqual([]);
   const response = await run();
   expect(response.status).toBe(307);
@@ -1222,7 +1257,7 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
     expect(response.result._meta.upgrade).toMatchObject({
       pricing: { monthlyUsd: 99 },
       limits: { free: { passportsPerMonth: 2 }, pro: { packsPerRequest: 50 } },
-      checkoutUrl: env.POLAR_CHECKOUT_URL,
+      checkoutUrl: origin + "/checkout/pro",
       wiseIntakeUrl: origin + "/api/v1/lead",
     });
   };
@@ -1238,6 +1273,21 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
     { name: tools[1].name, arguments: { uri: "http://bad.test" } },
     true,
   );
+  for (const [name, args] of [
+    [tools[0].name, { ...r, gtin: "12345" }],
+    [tools[0].name, { ...r, gs1DigitalLink: "http://bad.test" }],
+    [tools[1].name, { uri: "http://bad.test/01/invalid" }],
+  ]) {
+    expect(await send("tools/call", { name, arguments: args })).toMatchObject({
+      error: {
+        code: -32602,
+        data: {
+          repairHint: expect.any(String),
+          _meta: { upgrade: { checkoutUrl: origin + "/checkout/pro" } },
+        },
+      },
+    });
+  }
   expect(remote).not.toHaveBeenCalled();
   verifyUpgrade(
     await send("tools/call", {
@@ -1251,3 +1301,41 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
     expect.objectContaining({ body: expect.stringContaining("mcp_call") }),
   );
 });
+
+const own = { ...r, serial: "OWN-123" };
+it.each([
+  ["/api/verify", own, ["real_run", "own_data_success"]],
+  ["/api/verify", r, ["sample_run"]],
+  ["/api/verify", {}, []],
+  ["/api/verify", { ...own, gtin: "123" }, ["real_run"]],
+  ["/api/check-url", { uri: link(own) }, ["real_run", "own_data_success"]],
+  ["/api/v1/batch-verify", [own], ["real_run", "own_data_success"]],
+  ["/api/v1/batch-verify", [own, samples[2]], ["real_run"]],
+  ["/api/v1/batch-verify", [r], ["sample_run"]],
+  ["/api/v1/batch-verify", [], []],
+  ["/api/compile", { rows: [own, { ...own, serial: "OWN-456" }] }, []],
+] as const)(
+  "records completed %s validations without counting probes, paywalls or samples as successes (%#)",
+  async (route, body, expected) => {
+    const stages: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.includes("ops.pistacks.com")) {
+        const event = JSON.parse(String(init.body));
+        if (event.kind === "funnel") stages.push(event.stage);
+      }
+      return new Response(null, { status: 204 });
+    });
+    const ctx = createExecutionContext();
+    await worker.fetch(
+      new Request(origin + route, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-ops-capture": "1" },
+        body: JSON.stringify(body),
+      }),
+      env,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(stages).toEqual(expected);
+  },
+);

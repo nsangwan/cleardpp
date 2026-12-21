@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { hash, pick } from "./compiler";
 import { supplierFields, type Row } from "./samples";
+import { sendPaid } from "./opsTelemetry";
 import { verify } from "./verifier";
 const secret = () => randomBytes(32).toString("hex");
 type Entry = { v: string };
@@ -59,12 +60,20 @@ export class DppWorkspaceDO extends DurableObject<Env> {
       // Backfill legacy rows without rolling back their authorization decision.
       this.put(key, { ...last, orderId, subscriptionId });
   }
-  recordOrder(
+  async recordOrder(
     id: string,
     subscriptionId: string | undefined,
     created: number,
     refunded: boolean,
+    countPurchase = false,
   ) {
+    // Arm recovery before committing the order and its pending event together.
+    if (
+      countPurchase &&
+      !this.get("order:" + id) &&
+      (await this.ctx.storage.getAlarm()) === null
+    )
+      await this.ctx.storage.setAlarm(Date.now() + 60000);
     return this.ctx.storage.transactionSync(() => {
       const key = "order:" + id;
       const last = this.get(key);
@@ -81,8 +90,27 @@ export class DppWorkspaceDO extends DurableObject<Env> {
         )
           this.put(sub, { created, refunded });
       }
-      return !refunded;
+      if (refunded || !countPurchase) return false;
+      this.put("paid:" + id, { retryAfter: Date.now() + 60000 });
+      return true;
     });
+  }
+  acknowledgePaid(id: string) {
+    this.sql.exec("DELETE FROM state WHERE k=?", "paid:" + id);
+  }
+  async alarm() {
+    // Recover interrupted webhooks and collector outages without asking Polar
+    // to replay entitlement changes. Only one pending item per order.
+    const pending = this.sql
+      .exec<{ k: string }>("SELECT k FROM state WHERE k GLOB 'paid:*' LIMIT 10")
+      .toArray();
+    if (!pending.length) return;
+    await this.ctx.storage.setAlarm(Date.now() + 300000);
+    for (const { k } of pending) {
+      const entry = this.get(k);
+      if (!entry || entry.retryAfter > Date.now()) continue;
+      if (await sendPaid()) this.acknowledgePaid(k.slice(5));
+    }
   }
   revoked(id: string) {
     const grant = this.get("license:" + id);

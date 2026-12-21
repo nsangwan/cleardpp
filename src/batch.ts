@@ -1,11 +1,15 @@
 import { parse } from "csv-parse/sync";
 import { fieldValue } from "./extract";
 import { proUpgrade } from "./pro";
+import { isSampleRecord, type Row } from "./samples";
 import { verify } from "./verifier";
-import type { Row } from "./samples";
 
-export function batchVerify(raw: string, csv: boolean, checkout: string) {
-  const upgrade = proUpgrade(checkout);
+export function batchVerify(
+  raw: string,
+  csv: boolean,
+  onVerified: (sample: boolean, valid: boolean) => void,
+) {
+  const upgrade = proUpgrade();
   let rows: Row[];
   try {
     rows = csv
@@ -66,6 +70,8 @@ export function batchVerify(raw: string, csv: boolean, checkout: string) {
   }));
   const passed = results.filter((result) => result.valid).length;
   const failed = results.length - passed;
+  if (rows.some((row) => row.gtin || row.serial))
+    onVerified(rows.every(isSampleRecord), failed === 0);
   return {
     summary: { total: results.length, passed, failed },
     results,

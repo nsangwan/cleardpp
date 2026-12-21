@@ -8,14 +8,14 @@ import {
   handleLeadRequest,
 } from "./conversion";
 import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
-import { proUpgrade, validatePolarCheckoutUrl } from "./pro";
+import { checkoutUrl, proUpgrade, validatePolarCheckoutUrl } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
-import { demos, samples, type Row } from "./samples";
+import { demos, samples, isSampleRecord, type Row } from "./samples";
 import { mcp, serverCard, serverInfo, versions } from "./mcp";
 import { normalizeMcpArguments } from "./normalize";
 import { extract } from "./extract";
-import { page, passport, badge, routes } from "./pages";
+import { invoiceFallback, page, passport, badge, routes } from "./pages";
 export { DppWorkspaceDO } from "./workspace";
 type Bindings = Env & {
   POLAR_BENEFIT_ID?: string;
@@ -85,6 +85,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         headers: { Allow: "GET, HEAD" },
       });
     const location = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+    const accept = req.headers.get("Accept") ?? "";
+    if (
+      !location &&
+      /text\/html/i.test(accept) &&
+      !/application\/json/i.test(accept)
+    )
+      return html(invoiceFallback());
     if (!location)
       return fail(
         "Checkout unavailable. Request an invoice at " +
@@ -125,7 +132,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     )
       return fail("Origin denied", 403);
     return path === "/api/v1/intent"
-      ? handleIntentRequest(req, env, ctx)
+      ? handleIntentRequest(req, env)
       : handleLeadRequest(req, env, ctx);
   }
   const db = env.DPP_DO.getByName("public-registry") as unknown as {
@@ -135,8 +142,19 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   };
   const bearer =
     req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? "";
-  const funnel = (stage: "real_run" | "mcp_call") =>
-    emitOps(ctx, req, { app, kind: "funnel", stage, route: path });
+  const funnel = (
+    stage: "real_run" | "sample_run" | "own_data_success" | "mcp_call",
+  ) => emitOps(ctx, req, { app, kind: "funnel", stage, route: path });
+  const verified = (sample: boolean, valid: boolean) => {
+    // The UI owns debouncing, initial previews and JSON-LD checks.
+    if (
+      path === "/mcp" ||
+      (path !== "/api/v1/batch-verify" && req.headers.has("X-ClearDPP-UI"))
+    )
+      return;
+    funnel(sample ? "sample_run" : "real_run");
+    if (!sample && valid) funnel("own_data_success");
+  };
   const friction = (rule: string, message?: string) =>
     emitOps(ctx, req, {
       app,
@@ -166,12 +184,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return new Response(null, { status: 204, headers });
     if (req.method === "HEAD")
       return new Response(null, { status: 200, headers });
-    return new Response(
-      JSON.stringify(
-        serverCard(validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? ""),
-      ),
-      { status: 200, headers },
-    );
+    return new Response(JSON.stringify(serverCard()), { status: 200, headers });
   }
   if (path === "/api/v1/entitlement" && !post)
     return fail("POST required", 405);
@@ -179,15 +192,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return fail("Method not allowed", 405);
   if (!post) {
     if (Object.hasOwn(routes, path))
-      return html(
-        page(
-          path,
-          validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL)
-            ? "/checkout/pro"
-            : "",
-          !!env.POLAR_BENEFIT_ID,
-        ),
-      );
+      return html(page(path, !!env.POLAR_BENEFIT_ID));
     if (path === "/" + key + ".txt") return send(key);
     if (path === "/robots.txt")
       return send(
@@ -205,8 +210,6 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         "application/xml",
       );
     if (path === "/llms.txt") {
-      const checkoutUrl =
-        validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? base + "/pricing";
       return send(
         [
           "# ClearDPP",
@@ -222,7 +225,6 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "- Wise B2B Invoice (EUR, GBP, USD, CAD): " +
             base +
             "/pricing#pricing-wise-panel",
-          "- First-party checkout: " + base + "/checkout/pro",
           "- Check your license: POST " +
             base +
             "/api/v1/entitlement (Bearer license key)",
@@ -277,7 +279,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const result = await db.supplier(supplier[2], undefined, bearer);
     return supplier[1] || result.status !== 200
       ? json(result.body, result.status)
-      : html(page("/supplier", "", false));
+      : html(page("/supplier", false));
   }
   if (!post) {
     const asset = await env.ASSETS.fetch(req);
@@ -321,11 +323,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return json({ pro: await licensed(env, bearer) });
   }
   if (batch) {
-    const result = batchVerify(
-      raw,
-      csv,
-      validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
-    );
+    const result = batchVerify(raw, csv, verified);
     return json(result, "error" in result ? 400 : 200);
   }
   let body: Row;
@@ -368,7 +366,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       const result = validateGs1DigitalLink(
         typeof args.uri === "string" ? args.uri : "",
       );
-      if (!result.valid) friction("DPP-05", result.errors[0]);
+      if (args.uri) verified(isSampleRecord(result), result.valid);
+      if (!result.valid && path !== "/mcp")
+        friction("DPP-05", result.errors[0]);
       return json(result);
     }
     const rows: Row[] = args.rows ?? [args.row ?? args];
@@ -381,9 +381,16 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return fail("Supply 1–50 battery records.");
     const reports = rows.map(verify);
     const bad = reports.findIndex((x) => !x.valid);
+    const sample = rows.every(isSampleRecord);
+    if (
+      (bad >= 0 || path === "/api/verify") &&
+      rows.some((row) => row.gtin || row.serial)
+    )
+      verified(sample, bad < 0);
     if (bad >= 0) {
       const failed = reports[bad].checks.find((c) => c.status === "fail")!;
-      friction(failed.id, failed.message);
+      if (path !== "/mcp" || !["DPP-01", "DPP-05"].includes(failed.id))
+        friction(failed.id, failed.message);
       return json(
         { ...reports[bad], rowNumber: bad + 1 },
         path === "/api/verify" ? 200 : 422,
@@ -416,9 +423,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           {
             error,
             _meta: {
-              upgrade: proUpgrade(
-                validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
-              ),
+              upgrade: proUpgrade(),
             },
           },
           402,
@@ -433,30 +438,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       ...compile(r),
       accessTokens: tokens[i],
     }));
+    verified(sample, true);
     return json(rows.length === 1 ? results[0] : { results });
   }
   if (path === "/mcp") {
-    return mcp(
-      body,
-      (i, args) => {
-        if (
-          i !== 2 ||
-          (categories.includes(args.batteryCategory) &&
-            Number.isFinite(args.ratedEnergyKwh) &&
-            args.ratedEnergyKwh > 0)
-        )
-          funnel("mcp_call");
-        return run(i, args);
-      },
-      validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL) ?? "",
-    );
+    return mcp(body, run, () => funnel("mcp_call"));
   }
-  // Browser runs are counted when verification completes.
-  if (
-    !req.headers.has("X-ClearDPP-UI") &&
-    (path === "/api/compile" || path === "/api/check-url")
-  )
-    funnel("real_run");
   if (path === "/api/check-url")
     return run(
       1,

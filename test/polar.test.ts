@@ -2,6 +2,8 @@ import { samples } from "../src/samples";
 import { createHmac, randomBytes } from "node:crypto";
 import {
   createExecutionContext,
+  runInDurableObject,
+  runDurableObjectAlarm,
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -205,7 +207,11 @@ it.each(["subscription_id", "order_id"])(
         new Request(url, {
           method: "POST",
           body,
-          headers: { ...signed(body), "x-ops-capture": "1" },
+          headers: {
+            ...signed(body),
+            "x-ops-capture": "1",
+            "User-Agent": "PolarBot",
+          },
         }),
         bindings,
         ctx,
@@ -292,6 +298,7 @@ it.each(["subscription_id", "order_id"])(
           app: "cleardpp",
           kind: "funnel",
           stage: "checkout_paid",
+          isBot: false,
           route: "/api/webhooks/polar",
           context: "pro",
         },
@@ -311,4 +318,35 @@ it("links pre-migration licenses on replay without undoing newer revocations", a
   await db.recordLicense("disabled", 20, true);
   await db.recordLicense("disabled", 10, false, 0, "another-order");
   expect(await db.revoked("disabled")).toBe(true);
+});
+
+it("recovers a pending payment once after an interrupted delivery", async () => {
+  const ledger = env.DPP_DO.getByName("retry-test");
+  expect(await ledger.recordOrder("retry", undefined, 1, false, true)).toBe(
+    true,
+  );
+  expect(await ledger.recordOrder("retry", undefined, 1, false, true)).toBe(
+    false,
+  );
+  await runInDurableObject(ledger, (_instance, state) => {
+    state.storage.sql.exec(
+      "UPDATE state SET v=? WHERE k='paid:retry'",
+      JSON.stringify({ retryAfter: 0 }),
+    );
+  });
+  const remote = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValue(new Response(null, { status: 202 }));
+  try {
+    expect(await runDurableObjectAlarm(ledger)).toBe(true);
+    expect(await runDurableObjectAlarm(ledger)).toBe(true);
+    await runDurableObjectAlarm(ledger);
+    expect(remote).toHaveBeenCalledTimes(2);
+    expect(await ledger.recordOrder("retry", undefined, 1, false, true)).toBe(
+      false,
+    );
+  } finally {
+    remote.mockRestore();
+  }
 });

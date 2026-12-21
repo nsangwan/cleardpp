@@ -162,7 +162,6 @@ export function handleConfigRequest(request: Request, env: Env): Response {
 export async function handleIntentRequest(
   request: Request,
   env: Env,
-  ctx: ExecutionContext,
 ): Promise<Response> {
   if (request.method !== "POST") {
     return conversionJson(
@@ -223,7 +222,6 @@ export async function handleIntentRequest(
     );
   }
 
-  let tier: string | undefined;
   if (parsed.tier !== undefined) {
     if (typeof parsed.tier !== "string") {
       return conversionJson({ ok: false, error: "Invalid tier." }, 422);
@@ -232,10 +230,8 @@ export async function handleIntentRequest(
     if (!trimmed || trimmed.length > 40 || !SLUG_RE.test(trimmed)) {
       return conversionJson({ ok: false, error: "Invalid tier." }, 422);
     }
-    tier = trimmed;
   }
 
-  let source: string | undefined;
   if (parsed.source !== undefined) {
     if (typeof parsed.source !== "string") {
       return conversionJson({ ok: false, error: "Invalid source." }, 422);
@@ -244,10 +240,8 @@ export async function handleIntentRequest(
     if (!trimmed || trimmed.length > 80 || !SINGLE_LINE_RE.test(trimmed)) {
       return conversionJson({ ok: false, error: "Invalid source." }, 422);
     }
-    source = trimmed;
   }
 
-  let currency: BillingCurrency | undefined;
   if (parsed.currency !== undefined) {
     const parsedCurrency = parseCurrency(parsed.currency);
     if (!parsedCurrency) {
@@ -259,27 +253,14 @@ export async function handleIntentRequest(
         422,
       );
     }
-    currency = parsedCurrency;
   }
 
-  const internal = request.headers.get("X-PiStack-Internal") === "1";
-  if (!internal) {
-    const context =
-      [tier, source, currency].filter(Boolean).join(":") || "upgrade_click";
-    emitOps(ctx, request, {
-      app: OPS_APP,
-      kind: "funnel",
-      stage: "upgrade_click",
-      route: "/api/v1/intent",
-      context,
-    });
-  }
-
+  // Keep accepting legacy clients, but only checkout redirects count as clicks.
   return conversionJson(
     {
       ok: true,
       action: "upgrade_click",
-      recorded: !internal,
+      recorded: false,
     },
     200,
   );

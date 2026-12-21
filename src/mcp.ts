@@ -1,7 +1,7 @@
 import registry from "../server.json";
 import { base, link } from "./compiler";
 import { normalizeMcpArguments } from "./normalize";
-import { proUpgrade } from "./pro";
+import { checkoutUrl, proUpgrade } from "./pro";
 import { samples, type Row } from "./samples";
 import { categories, isBareResolver } from "./verifier";
 const schema = (properties: Row, required: string[]) => ({
@@ -187,8 +187,7 @@ export const tools = [
 }));
 export const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
 export const serverInfo = { name: "cleardpp", version: registry.version };
-export function serverCard(checkout?: string) {
-  const checkoutUrl = checkout?.trim() || base + "/pricing";
+export function serverCard() {
   return {
     serverInfo: {
       name: registry.name,
@@ -223,15 +222,15 @@ export function serverCard(checkout?: string) {
         "Unlimited 26-rule EU Battery Passport checks, GS1 Digital Link validations & Article 77 scope checks; 2 free published passports/month",
       proPlan: "ClearDPP Pro ($99/mo)",
       checkoutUrl,
-      checkoutRoute: base + "/checkout/pro",
+      checkoutRoute: checkoutUrl,
       pricingUrl: base + "/pricing",
       wiseInvoiceUrl: base + "/pricing#pricing-wise-panel",
     },
     tools,
   };
 }
-function repairHint(i: number, checkout?: string, failure?: Row) {
-  const { checkoutUrl, wiseInvoiceUrl } = serverCard(checkout).pricing;
+function repairHint(i: number, failure?: Row) {
+  const { checkoutUrl, wiseInvoiceUrl } = serverCard().pricing;
   const example = link(samples[0]);
   const guidance =
     i < 0
@@ -288,7 +287,7 @@ function hasInput(i: number, args: Row) {
 export async function mcp(
   body: Row,
   call: (i: number, args: Row) => Promise<Response>,
-  checkout?: string,
+  onCall: () => void,
 ) {
   const { id, method, params } = body;
   const respond = (data: Row) =>
@@ -312,7 +311,7 @@ export async function mcp(
     (!params || typeof params !== "object" || Array.isArray(params))
   )
     return error(-32602, "Expected named parameters");
-  const _meta = { upgrade: proUpgrade(checkout) };
+  const _meta = { upgrade: proUpgrade() };
   if (method === "initialize")
     return respond({
       result: {
@@ -335,7 +334,7 @@ export async function mcp(
       error: {
         code: -32602,
         message: "Unknown tool or missing arguments",
-        data: { repairHint: repairHint(i, checkout), _meta },
+        data: { repairHint: repairHint(i), _meta },
       },
     });
   const response = await call(i, args);
@@ -349,7 +348,20 @@ export async function mcp(
     (i === 1 && result.valid === false) ||
     (i === 2 && !response.ok)
   )
-    result.repairHint = repairHint(i, checkout, failure);
+    result.repairHint = repairHint(i, failure);
+  if (
+    failure?.id === "DPP-01" ||
+    failure?.id === "DPP-05" ||
+    (i === 1 && result.valid === false)
+  )
+    return respond({
+      error: {
+        code: -32602,
+        message: failure?.id ?? "DPP-05",
+        data: { ...result, _meta },
+      },
+    });
+  if (i !== 2 || response.ok) onCall();
   result.proUpgrade = _meta.upgrade;
   return respond({
     result: {

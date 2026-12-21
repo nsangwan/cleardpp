@@ -30,22 +30,6 @@ function track(stage, context) {
       keepalive: true,
     }).catch(() => {});
 }
-function sendUpgradeIntent(source, tier, currency) {
-  if ($("#supplier")) return;
-  const payload = { action: "upgrade_click" };
-  if (tier) payload.tier = tier;
-  if (source) payload.source = String(source).slice(0, 80);
-  if (currency && ["EUR", "GBP", "USD", "CAD"].includes(currency))
-    payload.currency = currency;
-  const headers = { "Content-Type": "application/json" };
-  if (isInternalTraffic()) headers["X-PiStack-Internal"] = "1";
-  fetch("/api/v1/intent", {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-    keepalive: true,
-  }).catch(() => {});
-}
 document.addEventListener("click", (event) => {
   const cta = event.target.closest?.(
     '[data-upgrade-cta], [data-ops-upgrade], .upgrade, a[href*="buy.polar.sh"], a[href*="/pricing"]',
@@ -54,21 +38,9 @@ document.addEventListener("click", (event) => {
   // app.js runs before beacon.js. Skip its document listener for this click
   // while preserving the link's default navigation (zero double-counting).
   event.stopImmediatePropagation();
-  if (cta.getAttribute?.("href")?.split("?")[0] === "/checkout/pro") {
-    if (isInternalTraffic()) cta.href = "/checkout/pro?internal=1";
-    return;
-  }
-  if (cta.matches?.("summary") && cta.parentElement?.open) return;
-  const source =
-    cta.dataset?.upgradeCta ||
-    cta.dataset?.opsUpgrade ||
-    cta.getAttribute?.("href") ||
-    cta.textContent?.trim() ||
-    "upgrade_click";
-  const tier = cta.dataset?.upgradeTier || "pro";
-  const form = cta.closest?.("aside, article")?.querySelector?.(".wise-form");
-  const currency = form?.querySelector?.('select[name="currency"]')?.value;
-  sendUpgradeIntent(source, tier, currency);
+  const href = cta.getAttribute?.("href") || "";
+  if (href.startsWith("/checkout/") || href.startsWith("https://buy.polar.sh/"))
+    cta.href = "/checkout/pro" + (isInternalTraffic() ? "?internal=1" : "");
 });
 let conversionConfigLoaded = false;
 function hydrateConversionConfig() {
@@ -339,7 +311,6 @@ if ($("#batch")) {
               "check " + c.status,
             );
         }
-        track("real_run");
       } catch (e) {
         if (current !== revision) return;
         offer.hidden = false;
@@ -403,7 +374,9 @@ if ($("#data")) {
             r = await api("/api/verify", { row });
           if (rev !== revision) return;
           if (stage) {
-            track(stage);
+            const sample = stage === "sample_run" || samples.some(s => s.gtin === row.gtin && s.serial === row.serial);
+            track(sample ? "sample_run" : "real_run");
+            if (!sample && r.valid) track("own_data_success");
             runTracked = true;
           }
           $("#pro-result").hidden = false;
@@ -629,6 +602,7 @@ if ($("#check")) {
         throw Error("Paste a JSON-LD battery passport object.");
       const r = await api("/api/check-url", { uri: obj ? obj["@id"] : input });
       if (v !== version) return;
+      const sample = input === $("#input").defaultValue || input === $("#input").placeholder;
       const errors = [...r.errors];
       if (obj) {
         if (!obj["@context"] || obj["@type"] !== "BatteryPassport")
@@ -663,6 +637,8 @@ if ($("#check")) {
               r.serial,
         errors.length ? "fail" : "pass",
       );
+      track(sample ? "sample_run" : "real_run");
+      if (!sample && !errors.length) track("own_data_success");
       if (r.warnings.length) add(target, "p", r.warnings.join(" "), "warning");
     } catch (e) {
       if (v !== version) return;
@@ -673,19 +649,16 @@ if ($("#check")) {
   $("#input").oninput = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if ($("#input").value.trim()) track("real_run");
       check();
     }, 350);
   };
   $("#example").onclick = () => {
     clearTimeout(timer);
     $("#input").value = $("#input").defaultValue || $("#input").placeholder;
-    track("sample_run");
     check();
   };
   $("#check").onclick = () => {
     clearTimeout(timer);
-    if ($("#input").value.trim()) track("real_run");
     check();
   };
 }

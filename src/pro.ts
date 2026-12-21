@@ -1,5 +1,6 @@
 import { base } from "./compiler";
 
+export const checkoutUrl = base + "/checkout/pro";
 export const BILLING_CURRENCIES = ["EUR", "GBP", "USD", "CAD"] as const;
 export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
 
@@ -30,7 +31,7 @@ export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: unknown }) {
   return {
     ok: true as const,
     checkout: {
-      pro: proCheckoutUrl,
+      pro: proCheckoutUrl ? checkoutUrl : null,
     },
     currencies: [...BILLING_CURRENCIES],
     billing: {
@@ -41,7 +42,7 @@ export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: unknown }) {
   };
 }
 
-export function proUpgrade(checkout?: string) {
+export function proUpgrade() {
   const mcpEndpoint = base + "/mcp";
   return {
     plan: "ClearDPP Pro ($99/mo)",
@@ -54,7 +55,7 @@ export function proUpgrade(checkout?: string) {
         aiExtractionsPerMonth: 100,
       },
     },
-    checkoutRoute: base + "/checkout/pro",
+    checkoutRoute: checkoutUrl,
     wiseInvoiceUrl: base + "/pricing#pricing-wise-panel",
     wiseIntakeUrl: base + "/api/v1/lead",
     deliverables: [
@@ -64,6 +65,6 @@ export function proUpgrade(checkout?: string) {
         mcpEndpoint,
     ],
     mcpEndpoint,
-    checkoutUrl: checkout?.trim() || base + "/pricing",
+    checkoutUrl,
   };
 }

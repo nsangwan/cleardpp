@@ -13,7 +13,7 @@ it.each([
   [{}, "/pricing", "/pricing", false, ""],
   [{}, "https://buy.polar.sh/test", "https://buy.polar.sh/test", false, ""],
 ])(
-  "delegates an upgrade click once to /api/v1/intent for %j %s without double-counting",
+  "avoids duplicate browser intent for %j %s without double-counting",
   async (dataset, href, source, webdriver, search) => {
     vi.resetModules();
     const sendBeacon = vi.fn().mockReturnValue(true);
@@ -57,25 +57,9 @@ it.each([
       // Stopped immediate propagation so beacon.js never fires a second upgrade_click.
       expect(sharedClick).toHaveBeenCalledOnce();
       expect(sendBeacon).not.toHaveBeenCalled();
-      if (href === "/checkout/pro") {
-        expect(fetchMock).not.toHaveBeenCalled();
-        return;
-      }
-      expect(fetchMock).toHaveBeenCalledOnce();
-      const [url, init] = fetchMock.mock.calls[0];
-      expect(url).toBe("/api/v1/intent");
-      expect(init.method).toBe("POST");
-      expect(init.keepalive).toBe(true);
-      expect(JSON.parse(init.body)).toEqual({
-        action: "upgrade_click",
-        tier: dataset.upgradeTier || "pro",
-        source,
-      });
-      if (webdriver || search) {
-        expect(init.headers["X-PiStack-Internal"]).toBe("1");
-      } else {
-        expect(init.headers["X-PiStack-Internal"]).toBeUndefined();
-      }
+      expect(fetchMock).not.toHaveBeenCalled();
+      if (href.includes("polar.sh") || href === "/checkout/pro")
+        expect(closest.mock.results[0].value.href).toBe("/checkout/pro" + (webdriver || search ? "?internal=1" : ""));
     } finally {
       vi.unstubAllGlobals();
     }
