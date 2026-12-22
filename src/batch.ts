@@ -7,7 +7,12 @@ import { verify } from "./verifier";
 export function batchVerify(
   raw: string,
   csv: boolean,
-  onVerified: (sample: boolean, valid: boolean) => void,
+  onVerified: (
+    sample: boolean,
+    valid: boolean,
+    rows: Row[],
+    reports: ReturnType<typeof verify>[],
+  ) => void,
 ) {
   const upgrade = proUpgrade();
   let rows: Row[];
@@ -71,7 +76,7 @@ export function batchVerify(
   const passed = results.filter((result) => result.valid).length;
   const failed = results.length - passed;
   if (rows.some((row) => row.gtin || row.serial))
-    onVerified(rows.every(isSampleRecord), failed === 0);
+    onVerified(rows.every(isSampleRecord), failed === 0, rows, results);
   return {
     summary: { total: results.length, passed, failed },
     results,

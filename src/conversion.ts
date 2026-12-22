@@ -599,3 +599,57 @@ export async function handleSummaryRequest(request: Request, env: Env) {
     return error(503, "Couldn’t request a summary. Please try again.");
   }
 }
+
+export async function priceFeedback(
+  request: Request,
+  env: Env,
+  body: Record<string, unknown>,
+) {
+  const error = (status: number, error: string) =>
+    conversionJson({ ok: false, error }, status);
+  const email = typeof body.email === "string" ? body.email.trim() : "";
+  if (
+    email.length > 254 ||
+    !/^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(
+      email,
+    ) ||
+    /^\.|\.\.|\.@|@-|-\.|\.-|-$/.test(email)
+  )
+    return error(422, "Enter a valid email address.");
+  const note = body.note === undefined ? "" : body.note;
+  if (typeof note !== "string" || note.length > 1000 || !NOTES_RE.test(note))
+    return error(422, "Use up to 1,000 characters for your feedback.");
+  const amount =
+    /(?:[$€£₹]|\b(?:USD|EUR|GBP|CAD|INR))\s*\d{1,6}(?:[.,]\d{1,2})?\b|\b\d{1,6}(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CAD|INR|\/mo(?:nth)?)\b|^\d{1,6}(?:[.,]\d{1,2})?$/i;
+  try {
+    if (
+      !(await enforcePerIpRateLimit(
+        request,
+        env.INTAKE_LIMIT,
+        "price",
+        5,
+        60000,
+      ))
+    )
+      return error(429, "Please try again later.");
+    const response = await fetch(
+      "https://ops.pistacks.com/v1/evals/price-feedback",
+      {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          app: "cleardpp",
+          plan: "pro",
+          email,
+          targetPrice: note.trim().match(amount)?.[0] ?? "",
+          note: note.trim(),
+          timestamp: new Date().toISOString(),
+        }),
+      },
+    );
+    if (response.ok) return conversionJson({ ok: true }, 202);
+  } catch {}
+  return error(502, "We couldn’t send your feedback. Please try again.");
+}

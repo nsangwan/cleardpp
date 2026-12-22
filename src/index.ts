@@ -1,8 +1,10 @@
+import { captureRun } from "./evals";
 import { polarWebhook } from "./polar";
 import registry from "../server.json";
 import { batchVerify } from "./batch";
 import {
   readBoundedUtf8Body,
+  priceFeedback,
   handleConfigRequest,
   handleIntentRequest,
   handleLeadRequest,
@@ -75,10 +77,13 @@ async function licensed(env: Bindings, key: string) {
   );
 }
 async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
+  const start = Date.now();
   const u = new URL(req.url),
     path = u.pathname,
     q = u.searchParams,
     post = req.method === "POST";
+  const feedback = path === "/api/price-feedback";
+  if (feedback && !post) return fail("POST required", 405);
   if (path === "/api/webhooks/polar") return polarWebhook(req, env);
   if (/^\/(?:api\/)?checkout(?:\/(?:pro|polar))?\/?$/.test(path)) {
     if (req.method !== "GET" && req.method !== "HEAD")
@@ -119,7 +124,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       h.get("sec-fetch-dest") === "document" &&
       !checkoutHosts.has(refHost ?? "") &&
       /^Mozilla\/5\.0 /i.test(ua) &&
-      !/bot|crawl|spider|slurp|preview|headless|curl|wget|python|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(ua) &&
+      !/bot|crawl|spider|slurp|preview|headless|curl|wget|python|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
+        ua,
+      ) &&
       !shouldSkipOpsFetch(req) &&
       !/(?:^|;\s*)__Host-cleardpp_checkout=1(?:;|$)/.test(h.get("cookie") ?? "")
     ) {
@@ -145,7 +152,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   )
     return Response.redirect(base + path + u.search, 301);
   if (path === "/api/v1/config") return handleConfigRequest(req, env);
-  if (path === "/api/v1/summary" || path === "/api/v1/intent" || path === "/api/v1/lead") {
+  if (
+    path === "/api/v1/summary" ||
+    path === "/api/v1/intent" ||
+    path === "/api/v1/lead"
+  ) {
     if (
       post &&
       req.headers.has("Origin") &&
@@ -215,9 +226,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (!post) {
     if (Object.hasOwn(routes, path)) {
       const markup = page(path, !!env.POLAR_BENEFIT_ID);
-      return html(req.headers.get("X-PiStack-Internal") === "1"
-        ? markup.replace("<html ", "<html data-internal ")
-        : markup);
+      return html(
+        req.headers.get("X-PiStack-Internal") === "1"
+          ? markup.replace("<html ", "<html data-internal ")
+          : markup,
+      );
     }
     if (path === "/" + key + ".txt") return send(key);
     if (path === "/robots.txt")
@@ -328,7 +341,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   try {
     raw = await readBoundedUtf8Body(
       req,
-      lookup || path === "/api/license" ? 4096 : 500000,
+      feedback ? 8192 : lookup || path === "/api/license" ? 4096 : 500000,
     );
   } catch {
     return fail("Invalid UTF-8");
@@ -349,7 +362,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return json({ pro: await licensed(env, bearer) });
   }
   if (batch) {
-    const result = batchVerify(raw, csv, verified);
+    const result = batchVerify(raw, csv, (sample, valid, rows, reports) => {
+      verified(sample, valid);
+      if (!sample)
+        captureRun(req, env, ctx, start, {}, { kind: "batch", rows, reports });
+    });
     return json(result, "error" in result ? 400 : 200);
   }
   let body: Row;
@@ -365,6 +382,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         })
       : fail("Invalid JSON");
   }
+  if (feedback) return priceFeedback(req, env, body);
   if (supplier?.[1]) {
     const result = await db.supplier(supplier[2], body);
     if (result.status === 422)
@@ -382,17 +400,35 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     };
   };
   async function run(i: number, args: Row) {
-    if (i === 2)
-      return categories.includes(args.batteryCategory) &&
-        Number.isFinite(args.ratedEnergyKwh) &&
-        args.ratedEnergyKwh > 0
-        ? json(scope(args))
-        : fail("Specify category and positive kWh.");
+    if (i === 2) {
+      if (
+        !categories.includes(args.batteryCategory) ||
+        !Number.isFinite(args.ratedEnergyKwh) ||
+        args.ratedEnergyKwh <= 0
+      )
+        return fail("Specify category and positive kWh.");
+      const result = scope(args);
+      captureRun(req, env, ctx, start, body, {
+        kind: "scope",
+        row: args,
+        mandatory: result.mandatory,
+      });
+      return json(result);
+    }
     if (i === 1) {
       const result = validateGs1DigitalLink(
         typeof args.uri === "string" ? args.uri : "",
       );
-      if (args.uri) verified(isSampleRecord(result), result.valid);
+      if (args.uri) {
+        const sample = isSampleRecord(result);
+        verified(sample, result.valid);
+        if (!sample)
+          captureRun(req, env, ctx, start, body, {
+            kind: "link",
+            length: result.length,
+            result,
+          });
+      }
       if (!result.valid && path !== "/mcp")
         friction("DPP-05", result.errors[0]);
       return json(result);
@@ -408,11 +444,21 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const reports = rows.map(verify);
     const bad = reports.findIndex((x) => !x.valid);
     const sample = rows.every(isSampleRecord);
+    const capture = () => {
+      if (!sample)
+        captureRun(req, env, ctx, start, body, {
+          kind: path === "/api/verify" ? "verify" : "compile",
+          rows,
+          reports,
+        });
+    };
     if (
       (bad >= 0 || path === "/api/verify") &&
       rows.some((row) => row.gtin || row.serial)
-    )
+    ) {
+      capture();
       verified(sample, bad < 0);
+    }
     if (bad >= 0) {
       const failed = reports[bad].checks.find((c) => c.status === "fail")!;
       if (path !== "/mcp" || !["DPP-01", "DPP-05"].includes(failed.id))
@@ -464,6 +510,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       ...compile(r),
       accessTokens: tokens[i],
     }));
+    capture();
     verified(sample, true);
     return json(rows.length === 1 ? results[0] : { results });
   }
@@ -518,6 +565,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         );
       } catch {}
     }
+    if (text.trim())
+      captureRun(req, env, ctx, start, body, {
+        kind: "extract",
+        rows,
+        length: text.length,
+        ai: body.ai === true,
+      });
     return rows.length
       ? json({ rows })
       : fail("No matching fields. Use the template or try AI extraction.", 422);

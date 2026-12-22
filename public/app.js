@@ -222,13 +222,14 @@ document.querySelectorAll?.("[data-wise-form]")?.forEach((leadForm) => {
 if (document.querySelectorAll?.("[data-wise-form]")?.length) {
   hydrateConversionConfig();
 }
-async function api(path, body, key = sessionStorage.getItem("pro")) {
+async function api(path, body, key = sessionStorage.getItem("pro"), preview = false) {
   const response = await fetch(path, {
     method: body ? "POST" : "GET",
     headers: {
       "Content-Type":
         typeof body === "string" ? "text/csv" : "application/json",
       "X-ClearDPP-UI": "1",
+      ...(preview ? { "X-ClearDPP-Preview": "1" } : {}),
       ...(isInternalTraffic() ? { "X-PiStack-Internal": "1" } : {}),
       ...(key ? { Authorization: "Bearer " + key } : {}),
     },
@@ -443,7 +444,7 @@ if ($("#data")) {
       async () => {
         try {
           const row = values(form),
-            r = await api("/api/verify", { row });
+            r = await api("/api/verify", { row }, undefined, stage !== "real_run");
           if (rev !== revision) return;
           if (stage) {
             const sample = stage === "sample_run" || samples.some(s => s.gtin === row.gtin && s.serial === row.serial);
@@ -674,9 +675,9 @@ if ($("#check")) {
       const obj = input.startsWith("{") ? JSON.parse(input) : null;
       if ($("#input").defaultValue && !obj)
         throw Error("Paste a JSON-LD battery passport object.");
-      const r = await api("/api/check-url", { uri: obj ? obj["@id"] : input });
-      if (v !== version) return;
       const sample = input === $("#input").defaultValue || input === $("#input").placeholder;
+      const r = await api("/api/check-url", { uri: obj ? obj["@id"] : input }, undefined, sample);
+      if (v !== version) return;
       const errors = [...r.errors];
       if (obj) {
         if (!obj["@context"] || obj["@type"] !== "BatteryPassport")
@@ -750,3 +751,28 @@ if ($("#activate"))
     },
     $("#message"),
   );
+
+const feedback = $("#price-feedback");
+if (feedback) {
+  feedback.onsubmit = async (event) => {
+    event.preventDefault();
+    const button = feedback.querySelector("button");
+    const status = feedback.nextElementSibling;
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = "Sending…";
+    try {
+      const result = await api("/api/price-feedback", Object.fromEntries(new FormData(feedback)), null);
+      if (!result.ok) throw Error();
+      feedback.reset();
+      feedback.hidden = true;
+      status.textContent = "Thank you. We’ve received your feedback.";
+    } catch (error) {
+      status.textContent = error.message === "Enter a valid email address."
+        ? error.message
+        : "We couldn’t send your feedback. Please try again.";
+    } finally {
+      button.disabled = false;
+    }
+  };
+}

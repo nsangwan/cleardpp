@@ -589,3 +589,33 @@ code {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.price-feedback {
+  border: 0;
+  margin-top: 4px;
+}
+.price-feedback summary {
+  color: #176345;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 12px 0;
+}
+.price-feedback summary:hover {
+  text-decoration: underline;
+}
+.price-feedback form:not([hidden]) {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+.price-feedback label {
+  width: 100%;
+  font-size: 14px;
+}
+.price-feedback :is(input, textarea) {
+  margin-bottom: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+.price-feedback [role="status"]:not(:empty) {
+  margin-top: 12px;
+}
