@@ -49,3 +49,13 @@ successful intake emits `email_capture` to Ops `/v1/event`. The route fragment
 stores the selected reason or check type for daily aggregation. Neither event
 includes the email, input, score or query string. The Ops digest needs separate
 stage support to display these counts.
+
+## Cell and experiment CSV imports
+
+Both `/api/extract` and `/api/v1/batch-verify` read a single PyBaMM parameter
+sheet with the header `Name [units],Value,Reference,Notes`. Use one sheet per
+request. The importer reads cell geometry notes for form factor and experiment
+voltage cut-offs in volts for minimum and maximum voltage. Confirm these test
+limits against the product specification before publication. The extraction API
+returns nominal cell Ah as `nominalCellCapacityAh` for reference only. The form
+and validator still require the battery's separately declared `ratedCapacityAh`.

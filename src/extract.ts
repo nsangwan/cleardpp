@@ -1,7 +1,13 @@
+import { parameterSheet } from "./parameters";
 import { parse } from "csv-parse/sync";
 import { samples, type Row } from "./samples";
 export function extract(raw: string, onRecord?: (record: Row) => void): Row[] {
   const text = raw.trim();
+  const sheet = parameterSheet(text);
+  if (sheet) {
+    onRecord?.(sheet[0]);
+    return sheet;
+  }
   let data: unknown;
   if (/^[\[{]/.test(text)) data = JSON.parse(text);
   else if (text.split("\n")[0].includes(","))

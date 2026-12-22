@@ -1,3 +1,4 @@
+import { parameterSheet } from "./parameters";
 import { parse } from "csv-parse/sync";
 import { fieldValue } from "./extract";
 import { proUpgrade } from "./pro";
@@ -18,7 +19,8 @@ export function batchVerify(
   let rows: Row[];
   try {
     rows = csv
-      ? parse(raw, {
+      ? (parameterSheet(raw) ??
+        parse(raw, {
           bom: true,
           trim: true,
           skip_empty_lines: true,
@@ -36,7 +38,7 @@ export function batchVerify(
               ? value
               : fieldValue(String(context.column), value);
           },
-        })
+        }))
       : JSON.parse(raw);
   } catch {
     return {
