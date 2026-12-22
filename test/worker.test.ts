@@ -1204,6 +1204,7 @@ it.each([
     return response;
   };
   expect((await run("HEAD", navigation)).status).toBe(307);
+  expect((await run("OPTIONS", navigation)).status).toBe(405);
   expect((await run("POST")).status).toBe(405);
   expect(
     (await run("GET", {}, Object.assign({}, env, { POLAR_CHECKOUT_URL: "" })))
@@ -1212,6 +1213,9 @@ it.each([
   for (const headers of [
     {},
     { ...navigation, "X-PiStack-Internal": "1" },
+    { ...navigation, Referer: origin + "/pricing" },
+    { ...navigation, Referer: "https://dpp.pistacks.com/" },
+    { ...navigation, Referer: "https://dpp.preps.in/" },
     { ...navigation, "User-Agent": "curl/8" },
     { ...navigation, "User-Agent": "Mozilla/5.0 Googlebot" },
     { ...navigation, "User-Agent": "Mozilla/5.0 HeadlessChrome/144" },
@@ -1237,7 +1241,9 @@ it.each([
   expect(api.status).toBe(503);
   expect(await api.json()).toHaveProperty("error");
   expect(events).toEqual([]);
-  const response = await run("GET", navigation);
+  const response = await run("GET", path === "/checkout/pro"
+    ? navigation
+    : { ...navigation, Referer: "https://example.org/" });
   expect(response.status).toBe(307);
   const cookie = response.headers.get("Set-Cookie");
   expect(cookie).toBe(

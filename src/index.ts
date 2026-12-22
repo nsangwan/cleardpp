@@ -25,6 +25,7 @@ type Bindings = Env & {
   POLAR_WEBHOOK_SECRET?: string;
 };
 const key = "5c6092d468ae1af94bb8fb58d7d04f63";
+const checkoutHosts = new Set(["cleardpp.pistacks.com", "dpp.pistacks.com", "dpp.preps.in"]);
 const json = (data: unknown, status = 200) =>
   Response.json(data, {
     status,
@@ -108,11 +109,15 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     // Missing Fetch Metadata only affects attribution, never the redirect.
     const h = req.headers;
     const ua = h.get("user-agent") ?? "";
+    // Our pages send no-referrer. A ClearDPP Referer contradicts that policy
+    // even when a crawler supplies user-activated navigation headers.
+    const refHost = URL.parse(h.get("referer") ?? "")?.hostname;
     if (
       req.method === "GET" &&
       h.get("sec-fetch-user") === "?1" &&
       h.get("sec-fetch-mode") === "navigate" &&
       h.get("sec-fetch-dest") === "document" &&
+      !checkoutHosts.has(refHost ?? "") &&
       /^Mozilla\/5\.0 /i.test(ua) &&
       !/bot|crawl|spider|slurp|preview|headless|curl|wget|python|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(ua) &&
       !shouldSkipOpsFetch(req) &&
