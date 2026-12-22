@@ -8,7 +8,7 @@ import {
   handleLeadRequest,
   handleSummaryRequest,
 } from "./conversion";
-import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
+import { emitOps, OPS_APP as app, sanitizeOpsMessage, shouldSkipOpsFetch } from "./opsTelemetry";
 import { checkoutUrl, proUpgrade, validatePolarCheckoutUrl } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
@@ -100,7 +100,28 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "/pricing#pricing-wise-panel",
         503,
       );
-    if (req.method === "GET")
+    const headers = new Headers({
+      Location: location,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    });
+    // Missing Fetch Metadata only affects attribution, never the redirect.
+    const h = req.headers;
+    const ua = h.get("user-agent") ?? "";
+    if (
+      req.method === "GET" &&
+      h.get("sec-fetch-user") === "?1" &&
+      h.get("sec-fetch-mode") === "navigate" &&
+      h.get("sec-fetch-dest") === "document" &&
+      /^Mozilla\/5\.0 /i.test(ua) &&
+      !/bot|crawl|spider|slurp|preview|headless|curl|wget|python|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(ua) &&
+      !shouldSkipOpsFetch(req) &&
+      !/(?:^|;\s*)__Host-cleardpp_checkout=1(?:;|$)/.test(h.get("cookie") ?? "")
+    ) {
+      headers.set(
+        "Set-Cookie",
+        "__Host-cleardpp_checkout=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax",
+      );
       emitOps(ctx, req, {
         app,
         kind: "funnel",
@@ -108,14 +129,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         route: path,
         context: "pro",
       });
-    return new Response(null, {
-      status: 307,
-      headers: {
-        Location: location,
-        "Cache-Control": "no-store",
-        "Referrer-Policy": "no-referrer",
-      },
-    });
+    }
+    return new Response(null, { status: 307, headers });
   }
   if (path === "/health" && (req.method === "GET" || req.method === "HEAD"))
     return json({ ok: true });

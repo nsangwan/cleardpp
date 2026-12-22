@@ -1,5 +1,5 @@
 import { samples } from "../src/samples";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
   createExecutionContext,
   runInDurableObject,
@@ -353,6 +353,12 @@ it("recovers a pending payment once after an interrupted delivery", async () => 
     expect(await runDurableObjectAlarm(ledger)).toBe(true);
     await runDurableObjectAlarm(ledger);
     expect(remote).toHaveBeenCalledTimes(2);
+    for (const [, init] of remote.mock.calls) {
+      expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(
+        "cleardpp:checkout_paid:" + createHash("sha256").update("retry").digest("hex"),
+      );
+      expect(JSON.parse(String(init?.body)).isBot).toBe(false);
+    }
     expect(await ledger.recordOrder("retry", undefined, 1, false, true)).toBe(
       false,
     );
@@ -407,6 +413,12 @@ it("commits the order on Ops failure and serializes webhook and alarm retries", 
       200, 200, 200,
     ]);
     expect(remote).toHaveBeenCalledTimes(2);
+    for (const [, init] of remote.mock.calls) {
+      expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(
+        "cleardpp:checkout_paid:" + createHash("sha256").update("ops-retry").digest("hex"),
+      );
+      expect(JSON.parse(String(init?.body)).isBot).toBe(false);
+    }
   } finally {
     remote.mockRestore();
   }

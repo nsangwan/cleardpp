@@ -103,7 +103,7 @@ export class DppWorkspaceDO extends DurableObject<Env> {
     if (!this.get(key)) return true;
     const active = this.sending.get(id);
     if (active) return active;
-    const attempt = sendPaid().then((ok) => {
+    const attempt = sendPaid(hash(id)).then((ok) => {
       if (ok) this.sql.exec("DELETE FROM state WHERE k=?", key);
       return ok;
     });

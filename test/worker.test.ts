@@ -1179,14 +1179,21 @@ it.each([
     events.push(JSON.parse(String(init.body)));
     return new Response(null, { status: 204 });
   });
+  const navigation = {
+    "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-User": "?1",
+  };
   const run = async (
     method = "GET",
     headers: Record<string, string> = {},
     config = env,
+    route = path,
   ) => {
     const ctx = createExecutionContext();
     const response = await worker.fetch(
-      new Request(origin + path + "?next=https://example.com", {
+      new Request(origin + route + "?next=https://example.com", {
         method,
         headers: { "x-ops-capture": "1", ...headers },
       }),
@@ -1196,18 +1203,29 @@ it.each([
     await waitOnExecutionContext(ctx);
     return response;
   };
-  expect((await run("HEAD")).status).toBe(307);
+  expect((await run("HEAD", navigation)).status).toBe(307);
   expect((await run("POST")).status).toBe(405);
   expect(
     (await run("GET", {}, Object.assign({}, env, { POLAR_CHECKOUT_URL: "" })))
       .status,
   ).toBe(503);
-  await run("GET", { "X-PiStack-Internal": "1" });
-  await run("GET", { "User-Agent": "Playwright/1.60" });
-  await run("GET", { "User-Agent": "Mozilla/5.0 HeadlessChrome/144" });
-  await run("GET", { "Sec-Purpose": "prefetch" });
-  await run("GET", { "Sec-Purpose": "navigate", Purpose: "prefetch" });
-  await run("GET", { "X-Moz": "prefetch" });
+  for (const headers of [
+    {},
+    { ...navigation, "X-PiStack-Internal": "1" },
+    { ...navigation, "User-Agent": "curl/8" },
+    { ...navigation, "User-Agent": "Mozilla/5.0 Googlebot" },
+    { ...navigation, "User-Agent": "Mozilla/5.0 HeadlessChrome/144" },
+    { ...navigation, "Sec-Fetch-User": "" },
+    { ...navigation, "Sec-Fetch-Mode": "cors" },
+    { ...navigation, "Sec-Fetch-Dest": "iframe" },
+    { ...navigation, "Sec-Purpose": "prerender" },
+    { ...navigation, "Sec-Purpose": "navigate", Purpose: "prefetch" },
+    { ...navigation, "X-Moz": "prefetch" },
+  ]) {
+    const probe = await run("GET", headers);
+    expect(probe.status).toBe(307);
+    expect(probe.headers.has("Set-Cookie")).toBe(false);
+  }
   const disabled = Object.assign({}, env, { POLAR_CHECKOUT_URL: "" });
   const fallback = await run("GET", { Accept: "text/html" }, disabled);
   expect(fallback.status).toBe(200);
@@ -1219,8 +1237,20 @@ it.each([
   expect(api.status).toBe(503);
   expect(await api.json()).toHaveProperty("error");
   expect(events).toEqual([]);
-  const response = await run();
+  const response = await run("GET", navigation);
   expect(response.status).toBe(307);
+  const cookie = response.headers.get("Set-Cookie");
+  expect(cookie).toBe(
+    "__Host-cleardpp_checkout=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax",
+  );
+  const repeat = await run(
+    "GET",
+    { ...navigation, Cookie: "other=1; " + cookie?.split(";")[0] },
+    env,
+    path.startsWith("/api") ? "/checkout/pro/" : "/api/checkout/polar/",
+  );
+  expect(repeat.status).toBe(307);
+  expect(repeat.headers.has("Set-Cookie")).toBe(false);
   expect(response.headers.get("Location")).toBe(env.POLAR_CHECKOUT_URL);
   expect(events).toEqual([
     expect.objectContaining({ stage: "upgrade_click", route: path }),

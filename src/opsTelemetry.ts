@@ -257,11 +257,14 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
 
 // Only invoked for signed, product-matched first purchases. Do not forward
 // webhook headers or classify the payment provider as a visitor.
-export async function sendPaid(): Promise<boolean> {
+export async function sendPaid(orderHash: string): Promise<boolean> {
   try {
     const response = await fetch(OPS_INGEST_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": OPS_APP + ":checkout_paid:" + orderHash,
+      },
       redirect: "manual",
       signal: AbortSignal.timeout(5000),
       body: JSON.stringify({
