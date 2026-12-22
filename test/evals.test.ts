@@ -232,3 +232,87 @@ it("captures CSV checks without forwarding raw columns", async () => {
   expect(runs).toHaveLength(1);
   expect(String(runs[0].init.body)).not.toContain("private-value");
 });
+
+it("redacts phone-like numbers and implausible measurements in serialized runs", async () => {
+  const item = {
+    ...row,
+    ratedEnergyKwh: 9876543210,
+    massKg: 7654321,
+    cycleLifeCount: 123456789012345,
+    recycledLeadPct: 101,
+    calendarLifeYears: 999,
+  };
+  for (const [path, body] of [
+    ["/api/verify", { row: item }],
+    ["/api/extract", { text: JSON.stringify(item) }],
+    ["/mcp", tool("check_battery_passport_scope", item)],
+  ] as const) {
+    const { runs } = await post(path, body);
+    expect(runs).toHaveLength(1);
+    const serialized = String(runs[0].init.body);
+    expect(serialized).not.toMatch(/9876543210|7654321|123456789012345/);
+    const { inputPayload, outputPayload, errors } = JSON.parse(serialized);
+    if (path === "/api/verify") expect(errors.length).toBeGreaterThan(0);
+    expect(
+      inputPayload.rows?.[0] ?? outputPayload.rows?.[0] ?? inputPayload,
+    ).toMatchObject({
+      ratedEnergyKwh: "[redacted]",
+      massKg: "[redacted]",
+      cycleLifeCount: "[redacted]",
+      recycledLeadPct: "[redacted]",
+      calendarLifeYears: "[redacted]",
+      nominalVoltageV: 48,
+      recycledCobaltPct: 0,
+    });
+  }
+});
+
+it.each([
+  { sample_run: true },
+  { sampleRun: true },
+  { stage: "preview" },
+  { isPreview: true },
+  { preview: true },
+])("suppresses nested API and MCP runs marked %j", async (marker) => {
+  const args = { row: { ...row, massKg: -1, ...marker } };
+  const api = await post("/api/verify", args);
+  expect(api.res.status).toBe(200);
+  expect(api.runs).toHaveLength(0);
+  const mcp = await post(
+    "/mcp",
+    tool("verify_and_compile_battery_passport", args),
+  );
+  expect(await mcp.res.text()).toContain("DPP-");
+  expect(mcp.runs).toHaveLength(0);
+});
+
+it.each(["qa", "internal", "sample", "sample_run", "sampleRun", "preview"])(
+  "suppresses extraction before projecting away %s",
+  async (key) => {
+    const { res, runs } = await post("/api/extract", {
+      text: JSON.stringify({ massKg: 12, [key]: true }),
+    });
+    expect(await res.json()).toEqual({ rows: [{ massKg: 12 }] });
+    expect(runs).toHaveLength(0);
+  },
+);
+
+it("retains exclusions from extraction records with no projected fields", async () => {
+  const { runs } = await post("/api/extract", {
+    text: JSON.stringify([{ internal: true }, { massKg: 12 }]),
+  });
+  expect(runs).toHaveLength(0);
+});
+
+it("checks intermediate argument wrappers before row selection", async () => {
+  const args = { input: { sample_run: true, row: { ...row, massKg: -1 } } };
+  const api = await post("/api/verify", args);
+  const mcp = await post(
+    "/mcp",
+    tool("verify_and_compile_battery_passport", args),
+  );
+  expect(api.res.status).toBe(200);
+  expect(await mcp.res.text()).toContain("DPP-");
+  expect(api.runs).toHaveLength(0);
+  expect(mcp.runs).toHaveLength(0);
+});

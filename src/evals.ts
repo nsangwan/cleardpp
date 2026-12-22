@@ -1,8 +1,35 @@
+import { someArgumentMatches } from "./normalize";
 import { shouldSkipOpsFetch } from "./opsTelemetry";
 import { samples, isSampleRecord, type Row } from "./samples";
 import { categories, codes, type verify } from "./verifier";
 
 const fields = Object.keys(samples[0]);
+
+// Conservative telemetry limits, independent of passport validity. All ceilings
+// stay below seven digits. Unknown numeric fields are redacted by default.
+const limits: Record<string, [number, number]> = {
+  ratedCapacityAh: [Number.MIN_VALUE, 100_000],
+  ratedEnergyKwh: [Number.MIN_VALUE, 100_000],
+  massKg: [Number.MIN_VALUE, 500_000],
+  nominalVoltageV: [Number.MIN_VALUE, 10_000],
+  minVoltageV: [Number.MIN_VALUE, 10_000],
+  maxVoltageV: [Number.MIN_VALUE, 10_000],
+  cycleLifeCount: [100, 500_000],
+  calendarLifeYears: [1, 100],
+  capacityFadeThresholdPct: [50, 95],
+  carbonFootprintKgCo2ePerKwh: [Number.MIN_VALUE, 1000],
+  cfRawMaterialsPct: [0, 100],
+  cfManufacturingPct: [0, 100],
+  cfDistributionPct: [0, 100],
+  cfEndOfLifePct: [0, 100],
+  recycledCobaltPct: [0, 100],
+  recycledLithiumPct: [0, 100],
+  recycledNickelPct: [0, 100],
+  recycledLeadPct: [0, 100],
+  mercuryPpm: [0, 5],
+  cadmiumPpm: [0, 100_000],
+  leadPpm: [0, 999_999],
+};
 
 // Only send measurements, known enums and field presence. Free text, identifiers,
 // URLs, private documents and generated credentials never enter the envelope.
@@ -11,10 +38,12 @@ function measurements(row: Row) {
   for (const key of fields) {
     const value = row[key];
     if (value == null || value === "") continue;
+    const bounds = limits[key];
     if (
-      (typeof samples[0][key] === "number" &&
+      (bounds &&
         typeof value === "number" &&
-        Math.abs(value) < 1e12) ||
+        value >= bounds[0] &&
+        value <= bounds[1]) ||
       (typeof samples[0][key] === "boolean" && typeof value === "boolean") ||
       (key === "batteryCategory" && categories.includes(value)) ||
       (key === "chemistry" &&
@@ -28,16 +57,23 @@ function measurements(row: Row) {
 }
 
 function excluded(row: Row) {
+  return isSampleRecord(row) || hasEvalExclusion(row);
+}
+
+export function hasEvalExclusion(row: Row) {
   return (
-    isSampleRecord(row) ||
     [row.stage, row.event, row.mode, row.runType, row.kind, row.type].some(
       (value) =>
         typeof value === "string" &&
-        /^(sample|qa|internal|replay)([_-]?run)?$/i.test(value),
+        /^(sample|qa|internal|replay|preview)([_-]?run)?$/i.test(value),
     ) ||
     [
       row.sample,
       row.sample_run,
+      row.sampleRun,
+      row.preview,
+      row.isPreview,
+      row.is_preview,
       row.isSample,
       row.internal,
       row.replay,
@@ -146,11 +182,7 @@ export function captureRun(
     (async () => {
       // Yield before projecting records so even large batches stay off the response path.
       await new Promise((resolve) => setTimeout(resolve, 0));
-      if (
-        excluded(body) ||
-        (body.params?.arguments && excluded(body.params.arguments))
-      )
-        return;
+      if (someArgumentMatches(body, excluded)) return;
       const data = project(run);
       if (!data) return;
       const payload = JSON.stringify({

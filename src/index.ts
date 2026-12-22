@@ -1,4 +1,4 @@
-import { captureRun } from "./evals";
+import { captureRun, hasEvalExclusion } from "./evals";
 import { polarWebhook } from "./polar";
 import registry from "../server.json";
 import { batchVerify } from "./batch";
@@ -537,8 +537,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (path === "/api/extract") {
     const text = String(body.text ?? "");
     let rows: Row[] = [];
+    // Keep exclusions across projection and AI fallback, even for marker-only records.
+    let skipEval = false;
+    const checkRecord = (record: Row) => {
+      skipEval ||= hasEvalExclusion(record);
+    };
     try {
-      rows = extract(text);
+      rows = extract(text, checkRecord);
     } catch {}
     if (!rows.length && body.ai === true) {
       const { id, pro } = await account();
@@ -562,10 +567,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       try {
         rows = extract(
           String(result.response).replace(/\x60\x60\x60(json)?/g, ""),
+          checkRecord,
         );
       } catch {}
     }
-    if (text.trim())
+    if (!skipEval && text.trim())
       captureRun(req, env, ctx, start, body, {
         kind: "extract",
         rows,

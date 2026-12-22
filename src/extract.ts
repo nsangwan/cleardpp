@@ -1,6 +1,6 @@
 import { parse } from "csv-parse/sync";
 import { samples, type Row } from "./samples";
-export function extract(raw: string): Row[] {
+export function extract(raw: string, onRecord?: (record: Row) => void): Row[] {
   const text = raw.trim();
   let data: unknown;
   if (/^[\[{]/.test(text)) data = JSON.parse(text);
@@ -20,6 +20,7 @@ export function extract(raw: string): Row[] {
     );
   return (Array.isArray(data) ? data : [data])
     .map((o) => {
+      if (o && typeof o === "object") onRecord?.(o);
       const row: Row = {};
       for (const [k, v] of Object.entries(o ?? {})) {
         if (!Object.hasOwn(samples[0], k)) continue;

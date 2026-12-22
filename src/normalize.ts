@@ -333,18 +333,40 @@ function maybeComposeDigitalLink(uri: string, args: Row): string {
   return `${u.origin}/01/${gtin}/21/${serial}${batch ? `/10/${batch}` : ""}`;
 }
 
+const wrappers = [
+  ...ENVELOPE_KEYS,
+  "row",
+  "record",
+  "passport",
+  "battery",
+  "args",
+  "toolArguments",
+  "tool_arguments",
+];
+
+// Inspect wrappers before normalization discards metadata. Arrays are checked
+// per row so a sample in a mixed batch does not suppress real records.
+export function someArgumentMatches(
+  input: unknown,
+  matches: (row: Row) => boolean,
+  depth = 0,
+): boolean {
+  if (depth > MAX_WALK_DEPTH) return false;
+  const value = unpack(input);
+  if (value !== input) return someArgumentMatches(value, matches, depth + 1);
+  if (!isObject(value)) return false;
+  return (
+    matches(value) ||
+    wrappers.some(
+      (key) =>
+        Object.hasOwn(value, key) &&
+        someArgumentMatches(value[key], matches, depth + 1),
+    )
+  );
+}
+
 function digitalLinkArguments(input: unknown): Row {
   let current = input;
-  const wrappers = [
-    ...ENVELOPE_KEYS,
-    "row",
-    "record",
-    "passport",
-    "battery",
-    "args",
-    "toolArguments",
-    "tool_arguments",
-  ];
   for (let depth = 0; depth <= MAX_UNWRAP_DEPTH; depth++) {
     const unpacked = unpack(current);
     if (typeof unpacked === "string" && unpacked !== current) {
