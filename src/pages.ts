@@ -74,7 +74,7 @@ function checkoutBanner(path: string) {
 function shell(path: string, title: string, body: string, privatePage = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} | ClearDPP</title><meta name="description" content="${esc(title)}. Check battery data against 26 technical rules, generate a GS1 QR and export tiered JSON-LD for 18 February 2027."><link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css">${privatePage ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${base + path}"><script src="/metrics.js"></script>`}<script defer src="/app.js"></script>${privatePage ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="cleardpp"></script>'}</head><body>
 <header><nav><a class="brand" href="/"><img src="/logo.png" width="33" height="33" alt="">ClearDPP</a><a href="/#workbench">Compiler</a><a href="/eu-battery-passport-qr-checker">QR checker</a><a href="/docs">Docs</a><a href="/pricing" class="upgrade">Pricing ↗</a></nav></header>
-<main>${privatePage ? "" : checkoutBanner(path)}${body}</main><footer><div><strong>ClearDPP</strong> · EU Battery Passport Edition</div><a href="/ebike-lmt-battery-passport-2027">E-bikes & LMT</a><a href="/industrial-battery-passport-2kwh">Industrial & ESS</a><a href="/gs1-digital-link-dpp-validator">GS1 validator</a><a href="/ev-battery-passport-validator">EV batteries</a><a href="/battery-carbon-footprint-dpp-checker">Carbon footprint</a><a href="${generator}">Battery QR generator</a><a href="${regulation}">Regulation checker</a><a href="${oem}">OEM API</a><a href="https://pistacks.com">PiStacks</a><a href="/terms">Terms</a><a href="/security">Security</a><a href="/privacy">Privacy</a><p>For quality review, we may store inputs and outputs from real runs for up to 30 days. We remove secrets and card numbers and exclude sample and internal runs.</p><p>Technical checks only. Verify declarations, applicable dates and customs requirements independently. This is not legal advice or EU certification.</p></footer></body></html>`;
+<main>${privatePage ? "" : checkoutBanner(path)}${body}</main><footer><div><strong>ClearDPP</strong> · EU Battery Passport Edition</div><a href="/ebike-lmt-battery-passport-2027">E-bikes & LMT</a><a href="/industrial-battery-passport-2kwh">Industrial & ESS</a><a href="/gs1-digital-link-dpp-validator">GS1 validator</a><a href="/ev-battery-passport-validator">EV batteries</a><a href="/battery-carbon-footprint-dpp-checker">Carbon footprint</a><a href="${generator}">Battery QR generator</a><a href="${regulation}">Regulation checker</a><a href="${oem}">OEM API</a><a href="https://hub.pistacks.com">by PiStack</a><a href="/terms">Terms</a><a href="/security">Security</a><a href="/privacy">Privacy</a><p>For quality review, we may store inputs and outputs from real runs for up to 30 days. We remove secrets and card numbers and exclude sample and internal runs.</p><p>Technical checks only. Verify declarations, applicable dates and customs requirements independently. This is not legal advice or EU certification.</p></footer></body></html>`;
 }
 const labels: Row = {
   gtin: "GTIN",
@@ -84,6 +84,8 @@ const labels: Row = {
   ceMarked: "CE and separate collection marks confirmed",
   ratedEnergyKwh: "Rated energy (kWh)",
   carbonFootprintKgCo2ePerKwh: "Carbon footprint (kg CO₂e/kWh)",
+  cfRawMaterialsPct: "Raw materials share (%)",
+  bmsGuidance: "BMS diagnostics & repair guide",
 };
 const label = (k: string) =>
   labels[k] ||
@@ -166,7 +168,7 @@ function bench(index: number, carbon: boolean, path: string) {
   const r = samples[index],
     keys = Object.keys(r),
     starts = [0, 5, 11, 22, 28, 32, 39, 42];
-  return `<section id="workbench"><div class="bar"><h2>Passport workbench</h2><a href="/template.csv" download>↓ CSV template</a></div>
+  return `<section id="workbench"><div class="bar"><h2>Battery passport checker</h2><a href="/template.csv" download>↓ CSV template</a></div>
 <div class="modes" role="group" aria-label="Verification mode"><button aria-controls="single" aria-pressed="true">Single pack</button><button aria-controls="batch" aria-pressed="false">Batch CSV</button></div>
 <article id="batch" hidden>
 <h3>Check up to 25 packs</h3>
@@ -179,7 +181,7 @@ ${summaryCapture("batch")}<aside hidden id="batch-offer"><h3>${offer.plan}</h3><
 </article>
 <div id="single"><div class="presets" role="group" aria-label="Load and verify a sample">${order.map((i) => `<button type="button" data-preset="${i}" aria-controls="data verification">${i === 2 ? "Load" : "Load &amp; verify"} ${i === index && diagnostic ? diagnostic.preset : presets[i]}<span>${i === 2 ? "See remediation →" : "26/26 PASS →"}</span></button>`).join("")}</div>
 <div class="grid"><article><div class="bar"><h3>Battery data</h3><button id="importBtn" class="secondary">↑ Import data</button></div>
-<div hidden id="import"><textarea id="raw" placeholder="Paste CSV, JSON, JSON-LD or key: value lines"></textarea><input type="file" id="file" accept=".csv,.json,.jsonld,.txt"><button id="parse">Import</button> <button id="ai" class="secondary">Try Workers AI</button><p id="importMsg"></p></div>
+<div hidden id="import"><textarea id="raw" placeholder="Paste CSV, JSON, JSON-LD or key: value lines"></textarea><input type="file" id="file" accept=".csv,.json,.jsonld,.txt"><button id="parse">Import</button> <button id="ai" class="secondary">Auto-extract text</button><p id="importMsg"></p></div>
 <select id="sample" aria-label="Load sample">${samples.map((s, i) => `<option value="${i}" ${i === index ? "selected" : ""}>${esc(s.model)}</option>`).join("")}<option value="">Start blank</option></select>
 <form id="data">${["Identification", "Manufacturer & dates", "Electrical properties", "Carbon footprint", "Recycled content", "Safety & repair", "Conformity"].map((t, i) => `<details ${(carbon ? i === 3 || i === 4 : i === 0 || (path === industrial && i === 2)) ? "open" : ""}><summary>${t}</summary><div class="fields">${fields(keys.slice(starts[i], starts[i + 1]), r)}</div></details>`).join("")}</form>
 <button class="secondary" id="invite">Create supplier link ↗</button><div id="invitation"></div></article>

@@ -102,7 +102,7 @@ it("serves canonical pages and assets on the new host", async () => {
   expect(html).toContain(
     'rel="canonical" href="https://cleardpp.pistacks.com/"',
   );
-  expect(html).toContain('href="https://pistacks.com"');
+  expect(html).toContain('href="https://hub.pistacks.com"');
   expect(html).toContain('src="https://ops.pistacks.com/beacon.js"');
   expect((await exports.default.fetch(origin + "/app.js")).status).toBe(200);
 });
