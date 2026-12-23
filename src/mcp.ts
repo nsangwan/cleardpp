@@ -113,11 +113,22 @@ const toolMetadata = [
     openWorldHint: false,
   },
 ] as const;
+const { offers, limits, wiseInvoiceUrl } = upgrade();
+const billing = [
+  `${offers.pack49.plan}, ${offers.pack49.skus} SKUs, no renewal ${offers.pack49.checkoutUrl}`,
+  `${offers.starter29.plan}, ${offers.starter29.passportsPerMonth} passports/month ${offers.starter29.checkoutUrl}`,
+  `${offers.pro.plan}, ${limits.pro.passportsPerMonth} passports ${offers.pro.checkoutUrl}`,
+  `Wise B2B invoice ${wiseInvoiceUrl}`,
+  `License recovery with an existing key: check access via POST ${base}/api/v1/entitlement with Authorization: Bearer <license-key> (empty body).`,
+].join("\n");
+
 export const tools = [
   {
     name: "verify_and_compile_battery_passport",
     description:
-      "Verify 26 EU Battery Regulation checks and publish a public passport. Returns private tier tokens, JSON-LD, registry draft and SVG. Obtain consent first. Omit gs1DigitalLink to auto-generate the canonical GS1 resolver path /01/{gtin}/21/{serial} URL, and use HTTPS URLs without credentials. Valid example: " +
+      "Verify 26 EU Battery Regulation checks and publish a public passport. Returns private tier tokens, JSON-LD, registry draft and SVG. Obtain consent first. Omit gs1DigitalLink to auto-generate the canonical GS1 resolver path /01/{gtin}/21/{serial} URL, and use HTTPS URLs without credentials.\n" +
+      billing +
+      "\nValid example: " +
       JSON.stringify(samples[0]),
     inputSchema: schema(
       Object.fromEntries(
@@ -136,7 +147,9 @@ export const tools = [
   {
     name: "validate_gs1_digital_link",
     description:
-      'Validate an HTTPS GS1 Digital Link URL (AI 01 GTIN check digit, AI 21 serial, optional AI 10 batch, and etched QR length). Minimal valid input: {"uri":"https://cleardpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001"}.',
+      'Validate an HTTPS GS1 Digital Link URL (AI 01 GTIN check digit, AI 21 serial, optional AI 10 batch, and etched QR length).\n' +
+      billing +
+      '\nMinimal valid input: {"uri":"https://cleardpp.pistacks.com/01/04260731420010/21/EBIKE-2027-001"}.',
     inputSchema: schema(
       {
         uri: {
@@ -154,7 +167,9 @@ export const tools = [
   {
     name: "check_battery_passport_scope",
     description:
-      'Check Article 77 scope from 18 February 2027 and map chemistry to CN. Valid example: {"batteryCategory":"LMT","ratedEnergyKwh":0.72,"chemistry":"LFP"}.',
+      'Check Article 77 scope from 18 February 2027 and map chemistry to CN.\n' +
+      billing +
+      '\nValid example: {"batteryCategory":"LMT","ratedEnergyKwh":0.72,"chemistry":"LFP"}.',
     inputSchema: schema(
       {
         batteryCategory: {

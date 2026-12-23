@@ -445,6 +445,25 @@ it.each(versions)("MCP %s", async (protocolVersion) =>
     serverInfo: { version: registry.version },
   }),
 );
+it("lists pack-first pricing and license recovery on every MCP tool", async () => {
+  const { tools: listed, _meta } = (await rpc("tools/list")).result;
+  const upgrade = _meta.upgrade;
+  expect(upgrade).toEqual((await rpc("initialize")).result._meta.upgrade);
+  expect(upgrade.plan).toBe("EU Battery Passport Readiness Pack ($49 one-time)");
+  expect(upgrade.checkoutUrl).toBe(origin + "/checkout/pack49");
+  expect(upgrade.wiseInvoiceUrl).toBe(origin + "/pricing#pricing-wise-panel");
+  expect(listed).toHaveLength(3);
+  for (const { name, description } of listed) {
+    const lines = description.split("\n");
+    expect(lines.slice(1, 6), name).toEqual([
+      `${upgrade.plan}, 25 SKUs, no renewal ${origin}/checkout/pack49`,
+      `Starter ($29/mo), 25 passports/month ${origin}/checkout/starter29`,
+      `ClearDPP Pro ($99/mo), unlimited passports ${origin}/checkout/pro`,
+      `Wise B2B invoice ${upgrade.wiseInvoiceUrl}`,
+      `License recovery with an existing key: check access via POST ${origin}/api/v1/entitlement with Authorization: Bearer <license-key> (empty body).`,
+    ]);
+  }
+});
 it("MCP tools and ping", async () => {
   const { tools: listed } = (await rpc("tools/list")).result;
   expect(listed).toHaveLength(3);
@@ -473,6 +492,9 @@ tools.forEach((t, i) =>
       arguments: i === 1 ? { uri: link(r) } : r,
     });
     expect(response.result.isError).toBe(false);
+    expect(response.result._meta.upgrade).toEqual(
+      (await rpc("tools/list")).result._meta.upgrade,
+    );
     expect(response.result.structuredContent).toHaveProperty(
       ["qrSvg", "valid", "mandatory"][i],
     );
