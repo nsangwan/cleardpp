@@ -4,7 +4,7 @@ function isInternalTraffic() {
     navigator.webdriver === true ||
     document.documentElement?.hasAttribute("data-internal") ||
     /playwright|headlesschrome/i.test(navigator.userAgent || "") ||
-    new URLSearchParams(location.search).get("internal") === "1";
+    /(?:^|[?&])(?:qa|internal)=1(?:&|$)/.test(location.search);
   try {
     if (internal) sessionStorage.setItem("cleardpp_internal", "1");
     internal ||= sessionStorage.getItem("cleardpp_internal") === "1";
@@ -45,12 +45,13 @@ document.addEventListener("click", (event) => {
   // while preserving the link's default navigation (zero double-counting).
   event.stopImmediatePropagation();
   const href = cta.getAttribute?.("href") || "";
-  if (href.startsWith("/checkout/") || href.startsWith("https://buy.polar.sh/"))
-    cta.href = "/checkout/pro" + (isInternalTraffic() ? "?internal=1" : "");
+  const path = href.startsWith("https://buy.polar.sh/") ? "/checkout/pro" : href.split("?")[0];
+  if (path.startsWith("/checkout/"))
+    cta.href = path + (isInternalTraffic() ? "?internal=1" : "");
 });
 if (isInternalTraffic())
-  document.querySelectorAll?.('a[href="/checkout/pro"]')?.forEach((el) => {
-    el.href = "/checkout/pro?internal=1";
+  document.querySelectorAll?.('a[href^="/checkout/"]')?.forEach((el) => {
+    el.search = "?internal=1";
   });
 let conversionConfigLoaded = false;
 function hydrateConversionConfig() {
@@ -60,11 +61,6 @@ function hydrateConversionConfig() {
     .then((resp) => (resp && resp.ok ? resp.json() : null))
     .then((cfg) => {
       if (!cfg) return;
-      if (cfg.checkout?.pro && typeof cfg.checkout.pro === "string") {
-        document.querySelectorAll?.("[data-polar-checkout]")?.forEach((el) => {
-          el.href = "/checkout/pro" + (isInternalTraffic() ? "?internal=1" : "");
-        });
-      }
       if (Array.isArray(cfg.currencies) && cfg.currencies.length > 0) {
         document
           .querySelectorAll?.('.wise-form select[name="currency"]')
@@ -172,7 +168,7 @@ document.querySelectorAll?.("[data-wise-form]")?.forEach((leadForm) => {
       const body = {
         email: String(fd.get("email") || "").trim(),
         company: String(fd.get("company") || "").trim(),
-        plan: String(fd.get("plan") || "pro"),
+        plan: String(fd.get("plan") || "pack49"),
         currency: String(fd.get("currency") || "EUR"),
         notes: String(fd.get("notes") || "").trim(),
         website: String(fd.get("website") || ""),
@@ -377,7 +373,7 @@ if ($("#batch")) {
               "div",
               c.id +
                 " · " +
-                c.field +
+                c.field.replace(/([a-z])([A-Z])/g, "$1 $2") +
                 " · " +
                 (c.status === "pass" ? "✓" : c.message),
               "check " + c.status,
@@ -411,7 +407,7 @@ if ($("#data")) {
       ctx.textContent =
         "Exported " +
         label +
-        ". Upgrade to ClearDPP Pro to publish up to 50 packs per request with hosted GS1 links, or request a Wise B2B invoice below.";
+        ". The $49 one-time pack covers 25 SKUs with zero auto-renewal.";
       ctx.hidden = false;
     }
     const cta = offer.querySelector("[data-polar-checkout]");
@@ -419,14 +415,26 @@ if ($("#data")) {
     offer.hidden = false;
   }
   form.onsubmit = (e) => e.preventDefault();
+  const lgm = $("#lgm-data") && JSON.parse($("#lgm-data").textContent);
+  if (lgm) $("#lgm").onclick = () => {
+    $('.modes button[aria-controls="single"]').click();
+    rows = [];
+    if (!select.querySelector('option[value="lgm"]'))
+      select.add(new Option("LGM50 sample · 13S3P e-bike pack", "lgm"));
+    select.value = "lgm";
+    $("#raw").value = lgm.csv;
+    $("#importMsg").textContent = "LGM50 sample CSV loaded.";
+    load(lgm.row, "sample_run");
+  };
   function load(row, stage = "real_run") {
     for (const input of form.querySelectorAll("input")) {
       if (input.type === "checkbox") input.checked = row[input.name] === true;
       else input.value = row[input.name] ?? "";
     }
-    update(stage);
+    update(stage, lgm && row === lgm.row);
   }
-  function update(stage) {
+  function update(stage, quick = false) {
+    $("#diagnosis").hidden = true;
     runTracked = false;
     summaryCapture("single");
     $("#pro-result").hidden = true;
@@ -443,16 +451,23 @@ if ($("#data")) {
     timer = setTimeout(
       async () => {
         try {
-          const row = values(form),
-            r = await api("/api/verify", { row }, undefined, stage !== "real_run");
+          const row = values(form);
+          const isLgm = lgm && row.serial === lgm.row.serial && row.gtin === lgm.row.gtin;
+          if (isLgm) row.isSample = true;
+          const request = api("/api/verify", { row }, undefined, stage !== "real_run");
+          // The identical server-verified fixture is embedded for slow connections.
+          const r = quick ? await Promise.race([
+            request.catch(() => lgm.report),
+            new Promise(resolve => setTimeout(() => resolve(lgm.report), 350)),
+          ]) : await request;
           if (rev !== revision) return;
           if (stage) {
-            const sample = stage === "sample_run" || samples.some(s => s.gtin === row.gtin && s.serial === row.serial);
+            const sample = isLgm || stage === "sample_run" || samples.some(s => s.gtin === row.gtin && s.serial === row.serial);
             track(sample ? "sample_run" : "real_run");
             if (!sample && r.valid) track("own_data_success");
             runTracked = true;
           }
-          $("#pro-result").hidden = false;
+          $("#pro-result").hidden = !stage;
           const count = r.checks.filter((x) => x.status === "pass").length;
           summaryCapture("single", count, r.checks.length);
           $("#score").textContent = count + " / 26 passed";
@@ -464,7 +479,11 @@ if ($("#data")) {
               ? "Article 77 · Industrial packs at or below 2 kWh are outside scope"
               : "Outside mandatory scope or incomplete";
 
-          if (stage === "sample_run" && !r.valid)
+          if (quick) {
+            $("#diagnosis").textContent = "LGM50 sample · Add the operator’s EORI and carbon footprint class before publishing.";
+            $("#diagnosis").hidden = false;
+            $("#verification").scrollIntoView({block:"start", behavior:"instant"});
+          } else if (stage === "sample_run" && !r.valid)
             add(
               err,
               "p",
@@ -476,7 +495,7 @@ if ($("#data")) {
               "div",
               c.id +
                 " · " +
-                c.field +
+                c.field.replace(/([a-z])([A-Z])/g, "$1 $2") +
                 " · " +
                 (c.status === "pass" ? "✓" : c.message),
               "check " + c.status,
@@ -525,7 +544,7 @@ if ($("#data")) {
     load(samples[value] || {}, value ? "sample_run" : null);
     $("#importMsg").textContent = "";
   }
-  select.onchange = () => preset(select.value);
+  select.onchange = () => select.value === "lgm" ? $("#lgm").click() : preset(select.value);
   document.querySelectorAll("[data-preset]").forEach((button) => {
     button.onclick = () => {
       preset(button.dataset.preset);
@@ -583,6 +602,7 @@ if ($("#data")) {
       for (const [name, data, type] of [
         ["Public JSON-LD", result.tiers.public, "application/ld+json"],
         ["Registry JSON", result.registry],
+        ["Annex XIII checks", result.annexXIII],
         ["QR SVG", result.qrSvg, "image/svg+xml"],
         ["Repair JSON-LD", result.tiers.legitimate_interest],
         ["Authority JSON-LD", result.tiers.authority],
@@ -743,17 +763,17 @@ if ($("#activate"))
     $("#activate"),
     async () => {
       const key = $("#key").value.trim();
-      if ((await api("/api/license", {}, key)).pro) {
+      const license = await api("/api/license", {}, key);
+      if (license.pro || license.tier) {
         sessionStorage.setItem("pro", key);
         if (checkoutBanner) checkoutBanner.hidden = true;
-        $("#message").textContent = "Pro active in this tab.";
+        $("#message").textContent = "License active in this tab.";
       } else $("#message").textContent = "Key not recognised.";
     },
     $("#message"),
   );
 
-const feedback = $("#price-feedback");
-if (feedback) {
+for (const feedback of document.querySelectorAll?.(".price-feedback form") || []) {
   feedback.onsubmit = async (event) => {
     event.preventDefault();
     const button = feedback.querySelector("button");

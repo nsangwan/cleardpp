@@ -1,7 +1,7 @@
 import registry from "../server.json";
 import { base, link } from "./compiler";
 import { normalizeMcpArguments } from "./normalize";
-import { checkoutUrl, proUpgrade } from "./pro";
+import { checkoutUrl, upgrade } from "./pro";
 import { samples, type Row } from "./samples";
 import { categories, isBareResolver } from "./verifier";
 const schema = (properties: Row, required: string[]) => ({
@@ -220,6 +220,7 @@ export function serverCard() {
     pricing: {
       freeTier:
         "Unlimited 26-rule EU Battery Passport checks, GS1 Digital Link validations & Article 77 scope checks; 2 free published passports/month",
+      offers: upgrade().offers,
       proPlan: "ClearDPP Pro ($99/mo)",
       checkoutUrl,
       checkoutRoute: checkoutUrl,
@@ -246,9 +247,9 @@ function repairHint(i: number, failure?: Row) {
               JSON.stringify({ uri: example });
   return (
     guidance.replace(/\.$/, "") +
-    ". Polar " +
+    ". $49 one-time · 25 SKUs · zero auto-renewal " +
     checkoutUrl +
-    " · Wise " +
+    " · Starter $29/mo " + base + "/checkout/starter29 · Pro $99/mo " + base + "/checkout/pro · Wise " +
     wiseInvoiceUrl
   );
 }
@@ -311,7 +312,7 @@ export async function mcp(
     (!params || typeof params !== "object" || Array.isArray(params))
   )
     return error(-32602, "Expected named parameters");
-  const _meta = { upgrade: proUpgrade() };
+  const _meta = { upgrade: upgrade() };
   if (method === "initialize")
     return respond({
       result: {

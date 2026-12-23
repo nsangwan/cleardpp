@@ -76,10 +76,18 @@ export async function polarWebhook(
   if (typeof event?.type !== "string") return status(400);
   if (event.type === "order.paid" || event.type === "order.refunded") {
     const order = event.data;
+    const products = {
+      pack49: env.POLAR_PACK49_PRODUCT_ID,
+      starter29: env.POLAR_STARTER29_PRODUCT_ID,
+      pro: env.POLAR_PRODUCT_ID,
+    };
+    const matches = (Object.keys(products) as (keyof typeof products)[]).filter(
+      (key) => products[key] && products[key] === order?.product_id,
+    );
+    const tier = matches[0];
     if (
-      !env.POLAR_PRODUCT_ID ||
+      matches.length !== 1 ||
       !env.POLAR_ORGANIZATION_ID ||
-      order?.product_id !== env.POLAR_PRODUCT_ID ||
       order.product?.organization_id !== env.POLAR_ORGANIZATION_ID
     )
       return status(200);
@@ -110,6 +118,7 @@ export async function polarWebhook(
       created,
       refunded,
       purchase,
+      tier,
     );
     // Replays can drain pending events without reapplying the entitlement.
     if (purchase && !(await ledger.deliverPaid(order.id))) return status(503);

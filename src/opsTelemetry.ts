@@ -212,6 +212,7 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
       ) ||
       request.headers.get("X-PiStack-Internal") === "1" ||
       new URL(request.url).searchParams.get("internal") === "1" ||
+      new URL(request.url).searchParams.get("qa") === "1" ||
       /prefetch|prerender/i.test(
         ["sec-purpose", "purpose", "x-purpose", "x-moz"]
           .map((name) => request.headers.get(name))
@@ -257,7 +258,7 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
 
 // Only invoked for signed, product-matched first purchases. Do not forward
 // webhook headers or classify the payment provider as a visitor.
-export async function sendPaid(orderHash: string): Promise<boolean> {
+export async function sendPaid(orderHash: string, tier: import("./pro").Tier = "pro"): Promise<boolean> {
   try {
     const response = await fetch(OPS_INGEST_URL, {
       method: "POST",
@@ -272,7 +273,7 @@ export async function sendPaid(orderHash: string): Promise<boolean> {
         kind: "funnel",
         stage: "checkout_paid",
         route: "/api/webhooks/polar",
-        context: "pro",
+        context: tier,
         isBot: false,
       }),
     });

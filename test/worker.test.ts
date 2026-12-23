@@ -389,8 +389,8 @@ it("returns actionable Polar and Wise links for unpaid bulk", async () => {
   expect(await response.json()).toMatchObject({
     _meta: {
       upgrade: {
-        checkoutUrl: origin + "/checkout/pro",
-        checkoutRoute: origin + "/checkout/pro",
+        checkoutUrl: origin + "/checkout/pack49",
+        checkoutRoute: origin + "/checkout/pack49",
         wiseInvoiceUrl: origin + "/pricing#pricing-wise-panel",
       },
     },
@@ -485,7 +485,7 @@ async function invalidParams(name: string, args: unknown) {
   const { result, error } = await rpc("tools/call", { name, arguments: args });
   expect(result).toBeUndefined();
   expect(error.code).toBe(-32602);
-  expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pro");
+  expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pack49");
   expect(error.data.repairHint).toBeTruthy();
   return error.data;
 }
@@ -673,9 +673,9 @@ it.each([
     const params = { name: tools[1].name, arguments: args };
     const { error } = await rpc("tools/call", params);
     expect(error.code).toBe(-32602);
-    expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pro");
+    expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pack49");
     expect(error.data.repairHint).toContain(link(r));
-    expect(error.data.repairHint).toContain(origin + "/checkout/pro");
+    expect(error.data.repairHint).toContain(origin + "/checkout/pack49");
     expect(error.data.repairHint).toContain(
       origin + "/pricing#pricing-wise-panel",
     );
@@ -702,7 +702,7 @@ it.each([
     const { error } = await rpc("tools/call", params);
     expect(error.code).toBe(-32602);
     expect(error.data.repairHint).toContain("gtin and serial");
-    expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pro");
+    expect(error.data._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pack49");
     expect(
       await captureFriction(
         "/mcp",
@@ -856,11 +856,11 @@ it("offers first-party checkout in the verification card", () => {
   expect(html.match(/data-preset=/g)).toHaveLength(4);
   const card = html.split('id="verification"')[1].split("</article>")[0];
   expect(card).toContain('hidden id="pro-result"');
-  expect(card).toContain("ClearDPP Pro ($99/mo)");
-  expect(card).toContain("/01/:gtin/21/:serial");
-  expect(card).toContain("50 packs per request");
-  expect(card).toContain("100 Workers AI");
-  expect(card).toContain("https://cleardpp.pistacks.com/mcp");
+  expect(card).toContain("25 SKUs · zero auto-renewal");
+  expect(card).toContain("Annex XIII report");
+  expect(card.indexOf('href="/checkout/pack49"')).toBeLessThan(card.indexOf('href="/checkout/starter29"'));
+  expect(card).toContain('href="/checkout/starter29"');
+  expect(card).toContain('href="/checkout/pack49"');
   expect(card).toContain(
     'data-upgrade-cta="post_run_pro" href="/checkout/pro"',
   );
@@ -885,11 +885,11 @@ it.each([r, samples[2]])(
       result.structuredContent,
     );
     expect(result.structuredContent.proUpgrade).toMatchObject({
-      plan: "ClearDPP Pro ($99/mo)",
+      plan: "EU Battery Passport Readiness Pack ($49 one-time)",
       mcpEndpoint: "https://cleardpp.pistacks.com/mcp",
-      checkoutUrl: origin + "/checkout/pro",
+      checkoutUrl: origin + "/checkout/pack49",
       deliverables: expect.arrayContaining([
-        expect.stringContaining("Bearer-authenticated"),
+        expect.stringContaining("zero auto-renewal"),
       ]),
     });
   },
@@ -906,7 +906,7 @@ it("reports all 26 checks in order even after failures", async () => {
   const rows = [samples[2], r, {}, samples[1]];
   const report = await (await post(batchPath, rows)).json<Row>();
   expect(report.summary).toEqual({ total: 4, passed: 2, failed: 2 });
-  expect(report.upgrade.plan).toBe("ClearDPP Pro ($99/mo)");
+  expect(report.upgrade.plan).toBe("EU Battery Passport Readiness Pack ($49 one-time)");
   rows.forEach((row, i) => {
     expect(report.results[i]).toMatchObject({
       rowNumber: i + 1,
@@ -1035,7 +1035,7 @@ it("serves GET, HEAD and OPTIONS /.well-known/mcp/server-card.json with CORS and
     },
     pricing: {
       proPlan: "ClearDPP Pro ($99/mo)",
-      checkoutUrl: origin + "/checkout/pro",
+      checkoutUrl: origin + "/checkout/pack49",
       pricingUrl: origin + "/pricing",
       wiseInvoiceUrl: origin + "/pricing#pricing-wise-panel",
     },
@@ -1063,7 +1063,7 @@ it("/llms.txt surfaces MCP endpoint, server-card, Polar checkout and Wise B2B in
   const text = await (await get("/llms.txt")).text();
   expect(text).toContain(origin + "/mcp");
   expect(text).toContain(origin + "/.well-known/mcp/server-card.json");
-  expect(text).toContain(origin + "/checkout/pro");
+  expect(text).toContain(origin + "/checkout/pack49");
   expect(text).toContain(origin + "/pricing#pricing-wise-panel");
 });
 
@@ -1085,7 +1085,7 @@ it.each([
       gtin: r.gtin,
       serial: r.serial,
       proUpgrade: {
-        checkoutUrl: origin + "/checkout/pro",
+        checkoutUrl: origin + "/checkout/pack49",
       },
     });
   },
@@ -1113,7 +1113,7 @@ it.each([
     expect(result.errors).toContain(
       "Use an HTTPS resolver without credentials.",
     );
-    expect(result._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pro");
+    expect(result._meta.upgrade.checkoutUrl).toBe(origin + "/checkout/pack49");
   },
 );
 
@@ -1293,9 +1293,9 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
   const verifyUpgrade = (response: Row) => {
     expect(Object.keys(response).sort()).toEqual(["id", "jsonrpc", "result"]);
     expect(response.result._meta.upgrade).toMatchObject({
-      pricing: { monthlyUsd: 99 },
+      pricing: { oneTimeUsd: 49, autoRenew: false },
       limits: { free: { passportsPerMonth: 2 }, pro: { packsPerRequest: 50 } },
-      checkoutUrl: origin + "/checkout/pro",
+      checkoutUrl: origin + "/checkout/pack49",
       wiseIntakeUrl: origin + "/api/v1/lead",
     });
   };
@@ -1321,7 +1321,7 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
         code: -32602,
         data: {
           repairHint: expect.any(String),
-          _meta: { upgrade: { checkoutUrl: origin + "/checkout/pro" } },
+          _meta: { upgrade: { checkoutUrl: origin + "/checkout/pack49" } },
         },
       },
     });
@@ -1393,4 +1393,18 @@ it.each(["http://localhost:5105", "http://[::1]", "http://127.0.0.1", origin])("
   } finally {
     remote.mockRestore();
   }
+});
+
+it.each(["pack49","starter29"])("keeps %s separate from configured Pro", async tier => {
+  const path = "/checkout/" + tier;
+  const getCheckout = (accept:string, url?:string) => worker.fetch(
+    new Request(origin + path, {headers:{Accept:accept}}),
+    {...env, ["POLAR_"+tier.toUpperCase()+"_CHECKOUT_URL"]:url},
+    createExecutionContext(),
+  );
+  expect((await getCheckout("application/json")).status).toBe(503);
+  expect((await getCheckout("application/json",env.POLAR_CHECKOUT_URL)).status).toBe(503);
+  expect(await (await getCheckout("text/html")).text()).toContain('value="'+tier+'" selected');
+  const destination = "https://buy.polar.sh/" + tier;
+  expect((await getCheckout("application/json", destination)).headers.get("Location")).toBe(destination);
 });

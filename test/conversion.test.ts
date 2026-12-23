@@ -75,10 +75,17 @@ describe("GET /api/v1/config", () => {
     expect(body).toEqual({
       ok: true,
       checkout: {
+        pack49: null,
+        starter29: null,
         pro: "https://cleardpp.pistacks.com/checkout/pro",
       },
       currencies: ["EUR", "GBP", "USD", "CAD"],
       billing: {
+        offers: expect.objectContaining({
+          pack49: expect.objectContaining({oneTimeUsd:49, skus:25, autoRenew:false}),
+          starter29: expect.objectContaining({monthlyUsd:29}),
+          pro: expect.objectContaining({monthlyUsd:99}),
+        }),
         monthlyUsd: 99,
         currencies: ["EUR", "GBP", "USD", "CAD"],
         wiseInvoiceAvailable: true,
@@ -476,7 +483,7 @@ describe("Frontend conversion UI markers", () => {
     for (const route of ["/", "/pricing", "/eu-battery-passport-qr-checker"]) {
       const html = page(route, true);
       expect(html).toContain('id="checkout-success-banner"');
-      expect(html).toContain("Activate ClearDPP Pro");
+      expect(html).toContain("Activate ClearDPP");
       expect(html).toContain('id="checkout-success-dismiss"');
       expect(html).toContain('data-wise-form="1"');
       expect(html).toContain('name="website"');
@@ -522,10 +529,10 @@ describe("optional check summary", () => {
     expect(bindings.INTAKE_EMAIL.send).not.toHaveBeenCalled();
   });
 
-  it("keeps proof after the workbench and capture before the offer", () => {
+  it("keeps proof after the workbench and the pack directly after the diagnostic", () => {
     const home = page("/", true);
     expect(home.indexOf('class="proof"')).toBeGreaterThan(home.indexOf('id="workbench"'));
-    expect(home).toMatch(/id="capture-single"[\s\S]*id="pro-result"/);
+    expect(home).toMatch(/id="diagnosis"[\s\S]*id="pro-result"[\s\S]*id="capture-single"/);
     expect(home.match(/href="\/01\//g)).toHaveLength(2);
     expect(page("/security", true)).toContain("W-8BEN-E");
   });

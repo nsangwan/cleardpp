@@ -11,7 +11,7 @@ import {
   handleSummaryRequest,
 } from "./conversion";
 import { emitOps, OPS_APP as app, sanitizeOpsMessage, shouldSkipOpsFetch } from "./opsTelemetry";
-import { checkoutUrl, proUpgrade, validatePolarCheckoutUrl } from "./pro";
+import { checkoutUrl, upgrade, checkoutLocation } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { demos, samples, isSampleRecord, type Row } from "./samples";
@@ -47,7 +47,7 @@ const send = (body: string, type = "text/plain") =>
 const html = (body: string) => send(body, "text/html");
 async function licensed(env: Bindings, key: string) {
   if (!key || key.length > 512) return false;
-  if (env.PRO_KEY && hash(key) === hash(env.PRO_KEY)) return true;
+  if (env.PRO_KEY && hash(key) === hash(env.PRO_KEY)) return { tier: "pro" as const, scope: undefined };
   if (!env.POLAR_BENEFIT_ID || !env.POLAR_ORGANIZATION_ID) return false;
   const response = await fetch(
     "https://api.polar.sh/v1/customer-portal/license-keys/validate",
@@ -72,9 +72,17 @@ async function licensed(env: Bindings, key: string) {
     typeof p.id === "string" &&
     p.id.length > 0 &&
     p.id.length <= 128 &&
-    !(await env.DPP_DO.getByName("polar-licenses").revoked(p.id)) &&
     (!p.expires_at || Date.parse(p.expires_at) > Date.now())
-  );
+  ) ? env.DPP_DO.getByName("polar-licenses").entitlement(
+    p.id,
+    Boolean(env.POLAR_PACK49_PRODUCT_ID || env.POLAR_STARTER29_PRODUCT_ID ||
+      env.POLAR_PACK49_CHECKOUT_URL || env.POLAR_STARTER29_CHECKOUT_URL),
+  ) : false;
+}
+async function licenseStatus(env: Bindings, bearer: string) {
+  const license = await licensed(env, bearer);
+  const tier = license && license.tier;
+  return json({ pro: tier === "pro", ...(tier && tier !== "pro" ? { tier } : {}) });
 }
 async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   const start = Date.now();
@@ -85,20 +93,21 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   const feedback = path === "/api/price-feedback";
   if (feedback && !post) return fail("POST required", 405);
   if (path === "/api/webhooks/polar") return polarWebhook(req, env);
-  if (/^\/(?:api\/)?checkout(?:\/(?:pro|polar))?\/?$/.test(path)) {
+  if (/^\/(?:api\/)?checkout(?:\/(?:pro|polar|pack49|starter29))?\/?$/.test(path)) {
     if (req.method !== "GET" && req.method !== "HEAD")
       return new Response(null, {
         status: 405,
         headers: { Allow: "GET, HEAD" },
       });
-    const location = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+    const tier = path.includes("/pack49") ? "pack49" : path.includes("/starter29") ? "starter29" : "pro";
+    const location = checkoutLocation(env, tier);
     const accept = req.headers.get("Accept") ?? "";
     if (
       !location &&
       /text\/html/i.test(accept) &&
       !/application\/json/i.test(accept)
     )
-      return html(invoiceFallback());
+      return html(invoiceFallback(tier));
     if (!location)
       return fail(
         "Checkout unavailable. Request an invoice at " +
@@ -139,7 +148,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         kind: "funnel",
         stage: "upgrade_click",
         route: path,
-        context: "pro",
+        context: tier,
       });
     }
     return new Response(null, { status: 307, headers });
@@ -260,7 +269,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "- MCP Manifest: " + base + "/.well-known/mcp.json",
           "",
           "## Pricing & Upgrade",
-          "- ClearDPP Pro ($99/mo) Polar Checkout: " + checkoutUrl,
+          "- $49 one-time · 25 SKUs · zero auto-renewal " + checkoutUrl,
+          "- Starter ($29/mo) " + base + "/checkout/starter29",
+          "- ClearDPP Pro ($99/mo) Polar Checkout: " + base + "/checkout/pro",
           "- Wise B2B Invoice (EUR, GBP, USD, CAD): " +
             base +
             "/pricing#pricing-wise-panel",
@@ -359,7 +370,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (lookup) {
     if (raw.trim() && !/^\s*\{\s*\}\s*$/.test(raw))
       return fail("No lookup parameters accepted");
-    return json({ pro: await licensed(env, bearer) });
+    return licenseStatus(env, bearer);
   }
   if (batch) {
     const result = batchVerify(raw, csv, (sample, valid, rows, reports) => {
@@ -393,10 +404,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return json(result.body, result.status);
   }
   const account = async () => {
-    const pro = await licensed(env, bearer);
+    const license = await licensed(env, bearer);
+    const tier = license && license.tier;
     return {
-      pro,
-      id: hash(pro ? bearer : req.headers.get("cf-connecting-ip") || "local"),
+      pro: tier === "pro" ? true as const : tier,
+      id: hash(license ? (tier === "pro" ? bearer : license.scope ?? bearer)
+        : req.headers.get("cf-connecting-ip") || "local"),
     };
   };
   async function run(i: number, args: Row) {
@@ -488,14 +501,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         return fail("Demo identifiers are reserved. Change the serial.", 409);
       const { id, pro } = await account();
       if (rows.length > 1 && !pro) {
-        const error = "Bulk compilation requires Pro.";
+        const error = "Bulk compilation starts at $49 one-time for 25 SKUs with zero auto-renewal. Starter $29/mo · Pro $99/mo.";
         // MCP adds upgrade metadata to the tool result envelope.
         if (path === "/mcp") return fail(error, 402);
         return json(
           {
             error,
             _meta: {
-              upgrade: proUpgrade(),
+              upgrade: upgrade(),
             },
           },
           402,
@@ -508,6 +521,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const results = rows.map((r, i) => ({
       ...reports[i],
       ...compile(r),
+      annexXIII: reports[i].checks,
       accessTokens: tokens[i],
     }));
     capture();
@@ -529,7 +543,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         body,
     );
   if (path === "/api/license")
-    return json({ pro: await licensed(env, bearer) });
+    return licenseStatus(env, bearer);
   if (path === "/api/invite") {
     const invite = await db.invite(body.row ?? body);
     return json({ ...invite, url: u.origin + "/supplier/" + invite.token });

@@ -10,6 +10,8 @@ it.each([
   ],
   [{ opsUpgrade: "oem" }, "/pricing", "oem", false, "?internal=1"],
   [{}, "/checkout/pro", "", false, ""],
+  [{}, "/checkout/pack49", "", false, ""],
+  [{}, "/checkout/starter29", "", false, "?qa=1"],
   [{}, "/pricing", "/pricing", false, ""],
   [{}, "https://buy.polar.sh/test", "https://buy.polar.sh/test", false, ""],
 ])(
@@ -58,8 +60,8 @@ it.each([
       expect(sharedClick).toHaveBeenCalledOnce();
       expect(sendBeacon).not.toHaveBeenCalled();
       expect(fetchMock).not.toHaveBeenCalled();
-      if (href.includes("polar.sh") || href === "/checkout/pro")
-        expect(closest.mock.results[0].value.href).toBe("/checkout/pro" + (webdriver || search ? "?internal=1" : ""));
+      if (href.includes("polar.sh") || href.startsWith("/checkout/"))
+        expect(closest.mock.results[0].value.href).toBe((href.includes("polar.sh") ? "/checkout/pro" : href) + (webdriver || search ? "?internal=1" : ""));
     } finally {
       vi.unstubAllGlobals();
     }

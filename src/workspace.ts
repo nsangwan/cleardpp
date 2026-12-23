@@ -1,3 +1,5 @@
+import type { Tier } from "./pro";
+type Access = boolean | "pack49" | "starter29";
 import { DurableObject } from "cloudflare:workers";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { hash, pick } from "./compiler";
@@ -66,6 +68,7 @@ export class DppWorkspaceDO extends DurableObject<Env> {
     created: number,
     refunded: boolean,
     countPurchase = false,
+    tier: Tier = "pro",
   ) {
     // Arm recovery before committing the order and its pending event together.
     if (
@@ -77,18 +80,38 @@ export class DppWorkspaceDO extends DurableObject<Env> {
     return this.ctx.storage.transactionSync(() => {
       const key = "order:" + id;
       const last = this.get(key);
+      if (
+        last &&
+        ((last.tier ?? "pro") !== tier ||
+          (last.subscriptionId && last.subscriptionId !== subscriptionId))
+      ) {
+        this.put(key, { ...last, conflict: true });
+        if (last.subscriptionId) {
+          const sub = "subscription:" + last.subscriptionId;
+          this.put(sub, { ...this.get(sub), conflict: true });
+        }
+        return false;
+      }
       if (last?.refunded || (last && !refunded)) return false;
-      this.put(key, { refunded });
+      this.put(key, { refunded, tier, subscriptionId });
       // Renewals supersede older invoices, regardless of webhook delivery order.
       if (subscriptionId) {
         const sub = "subscription:" + subscriptionId;
         const latest = this.get(sub);
         if (
+          latest &&
+          latest.created === created &&
+          (latest.tier ?? "pro") !== tier
+        ) {
+          this.put(sub, { ...latest, conflict: true });
+          return false;
+        }
+        if (
           !latest ||
           created > latest.created ||
           (created === latest.created && refunded)
         )
-          this.put(sub, { created, refunded });
+          this.put(sub, { created, refunded, tier });
       }
       if (refunded || !countPurchase) return false;
       this.put("paid:" + id, { retryAfter: Date.now() + 60000 });
@@ -103,10 +126,12 @@ export class DppWorkspaceDO extends DurableObject<Env> {
     if (!this.get(key)) return true;
     const active = this.sending.get(id);
     if (active) return active;
-    const attempt = sendPaid(hash(id)).then((ok) => {
-      if (ok) this.sql.exec("DELETE FROM state WHERE k=?", key);
-      return ok;
-    });
+    const attempt = sendPaid(hash(id), this.get("order:" + id)?.tier).then(
+      (ok) => {
+        if (ok) this.sql.exec("DELETE FROM state WHERE k=?", key);
+        return ok;
+      },
+    );
     this.sending.set(id, attempt);
     try {
       return await attempt;
@@ -128,30 +153,49 @@ export class DppWorkspaceDO extends DurableObject<Env> {
       await this.deliverPaid(k.slice(5));
     }
   }
-  revoked(id: string) {
+  entitlement(
+    id: string,
+    requireOrder: boolean,
+  ): { tier: Tier; scope?: string } | false {
     const grant = this.get("license:" + id);
-    if (!grant) return false; // Pre-webhook keys still require live Polar validation.
-    if (grant.revoked) return true;
-    if (!grant.orderId && !grant.subscriptionId) return false;
-    const source = grant.subscriptionId
+    if (grant?.revoked) return false;
+    const scope = grant?.subscriptionId
       ? "subscription:" + grant.subscriptionId
-      : "order:" + grant.orderId;
-    return this.get(source)?.refunded === true;
+      : grant?.orderId && "order:" + grant.orderId;
+    const source = scope && this.get(scope);
+    if (!source) return requireOrder ? false : { tier: "pro" };
+    if (source.refunded || source.conflict) return false;
+    if (grant?.subscriptionId && grant.orderId) {
+      const order = this.get("order:" + grant.orderId);
+      if (
+        order?.conflict ||
+        (order?.subscriptionId &&
+          order.subscriptionId !== grant.subscriptionId) ||
+        (order?.tier && !order.subscriptionId)
+      )
+        return false;
+    }
+    return { tier: source.tier ?? "pro", scope };
   }
-  reserve(id: string, ai: boolean, pro: boolean, n = 1) {
+  revoked(id: string) {
+    return !this.entitlement(id, false);
+  }
+  reserve(id: string, ai: boolean, pro: Access, n = 1) {
     const k = [
       ai ? "ai" : "compile",
-      new Date().toISOString().slice(0, 7),
+      !ai && pro === "pack49" ? "pack49" : new Date().toISOString().slice(0, 7),
       id,
     ].join(":");
     const used = this.get(k)?.used ?? 0;
-    if (used + n > (pro ? (ai ? 100 : Infinity) : 2)) return false;
+    const allowance =
+      pro === true ? (ai ? 100 : Infinity) : pro && !ai ? 25 : 2;
+    if (used + n > allowance) return false;
     this.put(k, { used: used + n });
     return true;
   }
   publish(
     id: string,
-    pro: boolean,
+    pro: Access,
     rows: Row[],
   ): { error: string; status: number } | { tokens: Row[] } {
     const keys = rows.map(
@@ -164,7 +208,13 @@ export class DppWorkspaceDO extends DurableObject<Env> {
       };
     return this.ctx.storage.transactionSync(() => {
       if (!this.reserve(id, false, pro, rows.length))
-        return { error: "Monthly passport allowance reached.", status: 429 };
+        return {
+          error:
+            pro === "pack49"
+              ? "25-SKU pack allowance reached."
+              : "Monthly passport allowance reached.",
+          status: 429,
+        };
       const tokens = rows.map((row, i) => {
         const authority = secret(),
           legitimate_interest = secret();

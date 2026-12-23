@@ -290,7 +290,7 @@ it.each(["subscription_id", "order_id"])(
       expect(await call("D")).toMatchObject({
         result: {
           isError: true,
-          structuredContent: { error: "Bulk compilation requires Pro." },
+          structuredContent: { error: expect.stringContaining("$49 one-time") },
         },
       });
       if (order.subscription_id) {
@@ -398,7 +398,7 @@ it("commits the order on Ops failure and serializes webhook and alarm retries", 
       const sql = state.storage.sql;
       expect(
         sql.exec("SELECT v FROM state WHERE k='order:ops-retry'").one().v,
-      ).toBe(JSON.stringify({ refunded: false }));
+      ).toBe(JSON.stringify({ refunded: false, tier: "pro" }));
       sql.exec(
         "UPDATE state SET v=? WHERE k='paid:ops-retry'",
         JSON.stringify({ retryAfter: 0 }),
@@ -422,4 +422,49 @@ it("commits the order on Ops failure and serializes webhook and alarm retries", 
   } finally {
     remote.mockRestore();
   }
+});
+
+it.each(["pack49", "starter29"] as const)("scopes signed %s grants and refunds to the matching order", async (tier) => {
+  const config = {...bindings, POLAR_PACK49_PRODUCT_ID:"pack49", POLAR_STARTER29_PRODUCT_ID:"starter29"};
+  const ledger = env.DPP_DO.getByName("polar-licenses");
+  const subscription = tier === "starter29" ? "starter-sub" : undefined;
+  const order = {
+    id:tier, subscription_id:subscription, product_id:tier,
+    product:{organization_id:env.POLAR_ORGANIZATION_ID},
+    created_at:"2026-11-01T00:00:00Z", paid:true, status:"paid",
+  };
+  const deliver = async (type:string, data:unknown, settings = config) => {
+    const body = JSON.stringify({type, data, timestamp:new Date().toISOString()});
+    expect((await send(body,signed(body),settings)).status).toBe(200);
+  };
+  await deliver("benefit_grant.created", {
+    order_id:tier, subscription_id:subscription,
+    benefit_id:env.POLAR_BENEFIT_ID, benefit:{organization_id:env.POLAR_ORGANIZATION_ID},
+    properties:{license_key_id:tier}, is_granted:true, is_revoked:false,
+  });
+  await deliver("order.paid", order, {...config,POLAR_PACK49_PRODUCT_ID:tier, POLAR_STARTER29_PRODUCT_ID:tier});
+  expect(await ledger.entitlement(tier,true)).toBe(false);
+  await deliver("order.paid", order);
+  const access = await ledger.entitlement(tier,true);
+  expect(access).toEqual({tier,scope:subscription ? "subscription:"+subscription : "order:"+tier});
+  await ledger.recordLicense("replacement-"+tier, 1, false, 0, tier, subscription);
+  expect(await ledger.entitlement("replacement-"+tier,true)).toEqual(access);
+  expect(await ledger.reserve(tier,false,tier,25)).toBe(true);
+  expect(await ledger.reserve(tier,false,tier)).toBe(false);
+  await deliver("order.refunded",{...order,status:"refunded"});
+  await deliver("order.paid", order);
+  expect(await ledger.entitlement(tier,true)).toBe(false);
+});
+
+it("blocks conflicting order ownership and attributes paid retries to the product", async () => {
+  const ledger = env.DPP_DO.getByName("scope-test");
+  const remote = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, {status:204}));
+  try {
+    await ledger.recordOrder("shared",undefined,1,false,true,"pack49");
+    await ledger.deliverPaid("shared");
+    expect(JSON.parse(String(remote.mock.calls[0][1]?.body))).toMatchObject({context:"pack49", stage:"checkout_paid"});
+    await ledger.recordLicense("shared-key",1,false,0,"shared");
+    await ledger.recordOrder("shared",undefined,1,false,false,"pro");
+    expect(await ledger.entitlement("shared-key",true)).toBe(false);
+  } finally { remote.mockRestore(); }
 });

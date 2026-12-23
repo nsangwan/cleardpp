@@ -1,3 +1,4 @@
+import { parse } from "csv-parse/sync";
 export type Row = Record<string, any>;
 const pack: Row = {
   model: "Berlin E-Bike LMT Pack",
@@ -91,7 +92,7 @@ export const samples = [
   },
 ];
 export function isSampleRecord(row: Row) {
-  return samples.some(
+  return [lgm50, ...samples].some(
     (s) =>
       s.gtin === String(row.gtin).padStart(14, "0") && s.serial === row.serial,
   );
@@ -108,3 +109,14 @@ export const supplierFields = [
   "recycledLeadPct",
   "testReportRef",
 ];
+
+// Illustrative 39-cell assembly with missing operator and footprint data.
+export const lgmCsv = `model,gtin,serial,batch,economicOperatorEori,manufacturerName,manufacturingCountry,manufacturingDate,placingOnMarketDate,batteryCategory,taricCode,ratedCapacityAh,nominalVoltageV,ratedEnergyKwh,massKg,minVoltageV,maxVoltageV,cycleLifeCount,calendarLifeYears,capacityFadeThresholdPct,chemistry,cellFormFactor,carbonFootprintKgCo2ePerKwh,cfRawMaterialsPct,cfManufacturingPct,cfDistributionPct,cfEndOfLifePct,carbonFootprintClass,recycledCobaltPct,recycledLithiumPct,recycledNickelPct,recycledLeadPct,mercuryPpm,cadmiumPpm,leadPpm,extinguishingAgent,recyclingInstructions,disassemblyManualUrl,bmsGuidance,docReference,testReportRef,ceMarked
+LGM50 Cell · 13S3P e-bike pack,04260731420041,LGM50-DEMO-01,,,Spree Mobility GmbH,DE,2027-01-10,2027-02-18,LMT,85076000,15,47.19,0.70785,3.4,32.5,54.6,800,8,80,NMC,cylindrical,62,55,35,6,4,,0,8,0,0,0,0,0,Consult site fire response plan and safety data sheet,Return to an authorised battery collection point. Never discard with household waste.,https://example.org/repair/spree,Authorised service only. Follow model-specific isolation procedures.,DE-EB-2027-01,LAB-EB-26009,true`;
+const [record] = parse(lgmCsv, { columns: true }) as Row[];
+export const lgm50: Row = {
+  ...Object.fromEntries(Object.entries(record).map(([key, value]) => [
+    key, typeof pack[key] === "number" ? Number(value) : key === "ceMarked" ? value === "true" : value,
+  ])),
+  isSample: true,
+};

@@ -59,3 +59,15 @@ voltage cut-offs in volts for minimum and maximum voltage. Confirm these test
 limits against the product specification before publication. The extraction API
 returns nominal cell Ah as `nominalCellCapacityAh` for reference only. The form
 and validator still require the battery's separately declared `ratedCapacityAh`.
+
+### Polar setup for the readiness pack and Starter
+
+Use separate Polar checkout links and products in the existing organization with the same license key benefit. Configure each link in Polar with success URL `https://cleardpp.pistacks.com/pricing?checkout=success` and cancel return URL `https://cleardpp.pistacks.com/pricing?checkout=canceled`. The Worker redirects to the configured hosted link. It does not create checkout sessions.
+
+| Product | Product ID | Checkout link |
+| --- | --- | --- |
+| $49 one-time, 25 publications total, no renewal | POLAR_PACK49_PRODUCT_ID | POLAR_PACK49_CHECKOUT_URL |
+| $29 monthly, 25 publications per UTC month | POLAR_STARTER29_PRODUCT_ID | POLAR_STARTER29_CHECKOUT_URL |
+| $99 monthly Pro | POLAR_PRODUCT_ID | POLAR_CHECKOUT_URL |
+
+Before enabling the new tiers, replay historical Pro orders and grants for any unlinked licenses. When multiple products share the benefit, a live Polar key also needs a matching signed order and grant. Bind product IDs before enabling links. Missing checkout links leave the corresponding Wise invoice form available.

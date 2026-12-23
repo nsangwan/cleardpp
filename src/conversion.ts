@@ -7,10 +7,12 @@ import {
 
 const INTENT_MAX_BYTES = 4 * 1024;
 const LEAD_MAX_BYTES = 16 * 1024;
-const ALLOWED_PLANS = ["pro", "team", "enterprise"] as const;
+const ALLOWED_PLANS = ["pack49", "starter29", "pro", "team", "enterprise"] as const;
 type LeadPlan = (typeof ALLOWED_PLANS)[number];
 
 const PLAN_LABELS: Record<LeadPlan, string> = {
+  pack49: "EU Battery Passport Readiness Pack ($49 one-time)",
+  starter29: "Starter ($29/mo)",
   pro: "ClearDPP Pro ($99/mo)",
   team: "ClearDPP Team ($249/mo)",
   enterprise: "ClearDPP OEM / Enterprise (custom)",
@@ -641,7 +643,7 @@ export async function priceFeedback(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           app: "cleardpp",
-          plan: "pro",
+          plan: body.plan === "pack49" || body.plan === "starter29" ? body.plan : "pro",
           email,
           targetPrice: note.trim().match(amount)?.[0] ?? "",
           note: note.trim(),

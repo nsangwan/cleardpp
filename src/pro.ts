@@ -1,6 +1,49 @@
 import { base } from "./compiler";
 
-export const checkoutUrl = base + "/checkout/pro";
+export const checkoutUrl = base + "/checkout/pack49";
+export const offers = {
+  pack49: {
+    plan: "EU Battery Passport Readiness Pack ($49 one-time)",
+    checkoutUrl,
+    oneTimeUsd: 49,
+    skus: 25,
+    autoRenew: false,
+  },
+  starter29: {
+    plan: "Starter ($29/mo)",
+    checkoutUrl: base + "/checkout/starter29",
+    monthlyUsd: 29,
+    passportsPerMonth: 25,
+  },
+  pro: {
+    plan: "ClearDPP Pro ($99/mo)",
+    checkoutUrl: base + "/checkout/pro",
+    monthlyUsd: 99,
+  },
+};
+export type Tier = keyof typeof offers;
+type CheckoutEnv = {
+  POLAR_CHECKOUT_URL?: unknown;
+  POLAR_PACK49_CHECKOUT_URL?: unknown;
+  POLAR_STARTER29_CHECKOUT_URL?: unknown;
+};
+export function checkoutLocation(env: CheckoutEnv, tier: Tier) {
+  const urls = {
+    pack49: validatePolarCheckoutUrl(env.POLAR_PACK49_CHECKOUT_URL),
+    starter29: validatePolarCheckoutUrl(env.POLAR_STARTER29_CHECKOUT_URL),
+    pro: validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL),
+  };
+  const target = urls[tier];
+  if (
+    !target ||
+    (tier !== "pro" &&
+      Object.values(urls).filter(
+        (url) => url && new URL(url).pathname === new URL(target).pathname,
+      ).length > 1)
+  )
+    return null;
+  return target;
+}
 export const BILLING_CURRENCIES = ["EUR", "GBP", "USD", "CAD"] as const;
 export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
 
@@ -26,15 +69,18 @@ export function validatePolarCheckoutUrl(value: unknown): string | null {
   }
 }
 
-export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: unknown }) {
-  const proCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+export function getPublicConfig(env: CheckoutEnv) {
   return {
     ok: true as const,
-    checkout: {
-      pro: proCheckoutUrl ? checkoutUrl : null,
-    },
+    checkout: Object.fromEntries(
+      (Object.keys(offers) as Tier[]).map((tier) => [
+        tier,
+        checkoutLocation(env, tier) ? offers[tier].checkoutUrl : null,
+      ]),
+    ),
     currencies: [...BILLING_CURRENCIES],
     billing: {
+      offers,
       monthlyUsd: 99,
       currencies: [...BILLING_CURRENCIES],
       wiseInvoiceAvailable: true,
@@ -42,13 +88,15 @@ export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: unknown }) {
   };
 }
 
-export function proUpgrade() {
-  const mcpEndpoint = base + "/mcp";
+export function upgrade() {
   return {
-    plan: "ClearDPP Pro ($99/mo)",
-    pricing: { monthlyUsd: 99 },
+    plan: offers.pack49.plan,
+    pricing: { oneTimeUsd: 49, autoRenew: false },
+    offers,
     limits: {
       free: { passportsPerMonth: 2, aiExtractionsPerMonth: 2 },
+      pack49: { skus: 25, autoRenew: false },
+      starter29: { passportsPerMonth: 25 },
       pro: {
         passportsPerMonth: "unlimited",
         packsPerRequest: 50,
@@ -56,15 +104,13 @@ export function proUpgrade() {
       },
     },
     checkoutRoute: checkoutUrl,
+    checkoutUrl,
     wiseInvoiceUrl: base + "/pricing#pricing-wise-panel",
     wiseIntakeUrl: base + "/api/v1/lead",
     deliverables: [
-      "Unlimited published EU Battery Passports with hosted GS1 Digital Link resolution at /01/:gtin/21/:serial",
-      "Bulk CSV/JSON compilation for up to 50 packs per request and 100 Workers AI datasheet extractions per month",
-      "Unlimited Bearer-authenticated compilations via hosted Streamable HTTP MCP at " +
-        mcpEndpoint,
+      "25 SKUs with zero auto-renewal for 18 February 2027",
+      "JSON-LD, GS1 Digital Link URI and Annex XIII check export",
     ],
-    mcpEndpoint,
-    checkoutUrl,
+    mcpEndpoint: base + "/mcp",
   };
 }

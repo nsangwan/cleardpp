@@ -1,7 +1,7 @@
 import { parameterSheet } from "./parameters";
 import { parse } from "csv-parse/sync";
 import { fieldValue } from "./extract";
-import { proUpgrade } from "./pro";
+import { upgrade as buildUpgrade } from "./pro";
 import { isSampleRecord, type Row } from "./samples";
 import { verify } from "./verifier";
 
@@ -15,7 +15,7 @@ export function batchVerify(
     reports: ReturnType<typeof verify>[],
   ) => void,
 ) {
-  const upgrade = proUpgrade();
+  const upgrade = buildUpgrade();
   let rows: Row[];
   try {
     rows = csv

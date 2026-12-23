@@ -5,7 +5,7 @@ import {
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import worker from "../src/index";
-import { samples } from "../src/samples";
+import { lgm50, lgmCsv, samples } from "../src/samples";
 import { link } from "../src/compiler";
 
 const base = "https://cleardpp.pistacks.com";
@@ -315,4 +315,15 @@ it("checks intermediate argument wrappers before row selection", async () => {
   expect(await mcp.res.text()).toContain("DPP-");
   expect(api.runs).toHaveLength(0);
   expect(mcp.runs).toHaveLength(0);
+});
+
+it("keeps the LGM50 diagnostic and its raw CSV out of real runs", async () => {
+  const {res,runs} = await post("/api/verify", {row:lgm50});
+  expect(lgm50.isSample).toBe(true);
+  expect(runs).toEqual([]);
+  const report = await res.json<{checks:{id:string}[]}>();
+  expect(report.checks.map(c=>c.id)).toEqual(Array.from({length:26}, (_,i)=>"DPP-"+String(i+1).padStart(2,"0")));
+  const batch = await post("/api/v1/batch-verify",lgmCsv,{"content-type":"text/csv"});
+  expect(batch.res.status).toBe(200);
+  expect(batch.runs).toEqual([]);
 });
