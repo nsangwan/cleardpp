@@ -303,7 +303,7 @@ function hasInput(i: number, args: Row) {
 export async function mcp(
   body: Row,
   call: (i: number, args: Row) => Promise<Response>,
-  onCall: () => void,
+  onCall: (toolName: string) => void,
 ) {
   const { id, method, params } = body;
   const respond = (data: Row) =>
@@ -377,7 +377,7 @@ export async function mcp(
         data: { ...result, _meta },
       },
     });
-  if (i !== 2 || response.ok) onCall();
+  if (i !== 2 || response.ok) onCall(tools[i].name);
   result.proUpgrade = _meta.upgrade;
   return respond({
     result: {

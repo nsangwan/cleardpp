@@ -399,7 +399,7 @@ button:disabled {
   white-space: nowrap;
 }
 
-#workbench,
+#checker,
 .note {
   margin: 40px 0;
 }
@@ -818,6 +818,7 @@ code {
   pointer-events: none;
 }
 
+details:not([open]) > :not(summary),
 [hidden] {
   display: none !important;
 }
@@ -979,4 +980,14 @@ code {
   #uri {
     font-size: 11px;
   }
+}
+
+#pack-home:not(:empty) {
+  margin-top: 16px;
+}
+#pack-offer .btn {
+  white-space: normal;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
 }

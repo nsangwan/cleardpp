@@ -19,22 +19,12 @@ function isInternalTraffic() {
 function track(stage, context) {
   if (!["cleardpp.pistacks.com", "dpp.pistacks.com"].includes(location.hostname) || $("#supplier")) return;
   if (isInternalTraffic()) return;
-  const endpoint = "https://ops.pistacks.com/v1/beacon";
-  const body = JSON.stringify({
-    app: "cleardpp",
-    kind: "funnel",
-    stage,
-    route: location.pathname,
-    context,
-    isInternal: false,
-  });
-  if (!navigator.sendBeacon?.(endpoint, body))
-    fetch(endpoint, {
-      method: "POST",
-      body,
-      credentials: "omit",
-      keepalive: true,
-    }).catch(() => {});
+  fetch("/api/funnel", {
+    method: "POST",
+    body: JSON.stringify({ stage, route: location.pathname, context }),
+    credentials: "omit",
+    keepalive: true,
+  }).catch(() => {});
 }
 document.addEventListener("click", (event) => {
   const cta = event.target.closest?.(
@@ -83,7 +73,7 @@ function conversionEvent(stage, context) {
   if (isInternalTraffic()) return;
   if (!["cleardpp.pistacks.com", "dpp.pistacks.com"].includes(location.hostname)) return;
   // Ops aggregates funnel events by route and drops context from its daily counts.
-  fetch("https://ops.pistacks.com/v1/event", {
+  fetch("/api/funnel", {
     method: "POST",
     credentials: "omit",
     keepalive: true,
@@ -279,6 +269,14 @@ function values(form) {
     ]),
   );
 }
+// Keep one checkout and feedback form, including any partially typed feedback.
+function placePack() {
+  const pack = $("#pack-offer");
+  if (!pack || !$("#pro-result")) return;
+  const result = ["#check-offer", "#batch-offer", "#pro-result"]
+    .map($).find(el => el && !el.closest("[hidden]"));
+  (result || $("#pack-home") || $("#pro-result")).prepend(pack);
+}
 function download(name, data, format = "application/json") {
   const a = document.createElement("a");
   a.download = name;
@@ -304,6 +302,7 @@ if ($("#batch")) {
         document.getElementById(mode.getAttribute("aria-controls")).hidden =
           mode !== button;
       }
+      placePack();
     };
   let revision = 0;
   function reset() {
@@ -312,6 +311,7 @@ if ($("#batch")) {
     summary.textContent = "";
     summaryCapture("batch");
     offer.hidden = true;
+    placePack();
   }
   input.oninput = () => {
     file.value = "";
@@ -355,6 +355,7 @@ if ($("#batch")) {
           " failed";
         summaryCapture("batch", passed, total);
         offer.hidden = false;
+        placePack();
         for (const row of data.results) {
           const details = add(results, "details", "");
           add(
@@ -382,6 +383,7 @@ if ($("#batch")) {
       } catch (e) {
         if (current !== revision) return;
         offer.hidden = false;
+        placePack();
         throw e;
       }
     },
@@ -413,6 +415,7 @@ if ($("#data")) {
     const cta = offer.querySelector("[data-polar-checkout]");
     if (cta?.dataset) cta.dataset.upgradeCta = "post_export_pro";
     offer.hidden = false;
+    placePack();
   }
   form.onsubmit = (e) => e.preventDefault();
   const lgm = $("#lgm-data") && JSON.parse($("#lgm-data").textContent);
@@ -438,6 +441,7 @@ if ($("#data")) {
     runTracked = false;
     summaryCapture("single");
     $("#pro-result").hidden = true;
+    placePack();
     $("#score").textContent = "Checking…";
     $("#checks").replaceChildren();
     const rev = ++revision;
@@ -468,6 +472,7 @@ if ($("#data")) {
             runTracked = true;
           }
           $("#pro-result").hidden = !stage;
+          placePack();
           const count = r.checks.filter((x) => x.status === "pass").length;
           summaryCapture("single", count, r.checks.length);
           $("#score").textContent = count + " / 26 passed";
@@ -590,6 +595,7 @@ if ($("#data")) {
       if (!runTracked) track(demo ? "sample_run" : "real_run");
       runTracked = true;
       $("#pro-result").hidden = false;
+      placePack();
       out.replaceChildren();
       if (result.results) {
         add(out, "button", "Download all records and private keys").onclick =
@@ -690,6 +696,7 @@ if ($("#check")) {
     target.replaceChildren();
     summaryCapture("check");
     $("#check-offer").hidden = true;
+    placePack();
     if (!input) return;
     try {
       const obj = input.startsWith("{") ? JSON.parse(input) : null;
@@ -741,6 +748,7 @@ if ($("#check")) {
       target.textContent = e.message;
     }
     $("#check-offer").hidden = false;
+    placePack();
   }
   $("#input").oninput = () => {
     clearTimeout(timer);

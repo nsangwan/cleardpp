@@ -10,7 +10,7 @@ import {
   handleLeadRequest,
   handleSummaryRequest,
 } from "./conversion";
-import { emitOps, OPS_APP as app, sanitizeOpsMessage, shouldSkipOpsFetch } from "./opsTelemetry";
+import { emitOps, ipHash, mcpClient, OPS_APP as app, sanitizeOpsMessage, shouldSkipOpsFetch } from "./opsTelemetry";
 import { checkoutUrl, upgrade, checkoutLocation } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
@@ -90,6 +90,33 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     path = u.pathname,
     q = u.searchParams,
     post = req.method === "POST";
+  // Browser events use a first-party endpoint so only the Worker sees the IP.
+  // Checkout, payments and MCP attribution belong exclusively to their handlers.
+  if (path === "/api/funnel") {
+    if (!post) return fail("POST required", 405);
+    if (req.headers.get("sec-fetch-site") !== "same-origin" || req.headers.get("origin") !== u.origin)
+      return fail("Origin denied", 403);
+    const raw = await readBoundedUtf8Body(req, 2048);
+    if (raw === null) return fail("Event too large", 413);
+    let data;
+    try { data = JSON.parse(raw); } catch { return fail("Invalid event"); }
+    const { stage, route, context, referrer } = data ?? {};
+    const pagePath = typeof route === "string" ? route.split("#")[0] : "";
+    const resolver = pagePath === "/01" || pagePath.startsWith("/01/");
+    if (
+      !["pageview", "sample_run", "real_run", "own_data_success", "lead_intent",
+        "proof_click", "checkout_exit_reason", "email_capture"].includes(stage) ||
+      (!resolver && !Object.hasOwn(routes, pagePath))
+    ) return fail("Invalid event");
+    const label = typeof context === "string" && /^[a-z_]{1,40}$/.test(context) ? context : undefined;
+    const source = resolver ? "/01" : pagePath;
+    emitOps(ctx, req, {
+      app, kind: "funnel", stage, context: label,
+      route: label && route === pagePath + "#" + label ? source + "#" + label : source,
+      referrer: typeof referrer === "string" ? referrer : undefined,
+    });
+    return new Response(null, { status: 204 });
+  }
   const feedback = path === "/api/price-feedback";
   if (feedback && !post) return fail("POST required", 405);
   if (path === "/api/webhooks/polar") return polarWebhook(req, env);
@@ -128,6 +155,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const refHost = URL.parse(h.get("referer") ?? "")?.hostname;
     if (
       req.method === "GET" &&
+      h.get("sec-fetch-site") === "same-origin" &&
       h.get("sec-fetch-user") === "?1" &&
       h.get("sec-fetch-mode") === "navigate" &&
       h.get("sec-fetch-dest") === "document" &&
@@ -185,7 +213,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   const bearer =
     req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? "";
   const funnel = (
-    stage: "real_run" | "sample_run" | "own_data_success" | "mcp_call",
+    stage: "real_run" | "sample_run" | "own_data_success",
   ) => emitOps(ctx, req, { app, kind: "funnel", stage, route: path });
   const verified = (sample: boolean, valid: boolean) => {
     // The UI owns debouncing, initial previews and JSON-LD checks.
@@ -363,7 +391,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return fail("Send JSON", 415);
   if ((lookup || path === "/api/license") && bearer && env.INTENT_LIMIT) {
     const { success } = await env.INTENT_LIMIT.limit({
-      key: "license:" + (req.headers.get("CF-Connecting-IP") || "local"),
+      key: "license:" + ipHash(req.headers.get("CF-Connecting-IP") || "local"),
     });
     if (!success) return fail("Too many license checks", 429);
   }
@@ -529,7 +557,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return json(rows.length === 1 ? results[0] : { results });
   }
   if (path === "/mcp") {
-    return mcp(body, run, () => funnel("mcp_call"));
+    return mcp(body, run, (toolName) => {
+      const client = mcpClient(req, body.params?._meta?.clientInfo?.name ?? body.params?.clientInfo?.name);
+      emitOps(ctx, req, {
+        app, kind: "funnel", stage: "mcp_call", route: path,
+        toolName, client, clientInfo: { name: client },
+      });
+    });
   }
   if (path === "/api/check-url")
     return run(

@@ -479,7 +479,7 @@ describe("POST /api/v1/lead", () => {
 });
 
 describe("Frontend conversion UI markers", () => {
-  it("renders ?checkout=success banner and Wise B2B invoice intake on workbench and pricing pages", () => {
+  it("renders ?checkout=success banner and Wise B2B invoice intake on checker and pricing pages", () => {
     for (const route of ["/", "/pricing", "/eu-battery-passport-qr-checker"]) {
       const html = page(route, true);
       expect(html).toContain('id="checkout-success-banner"');
@@ -529,9 +529,9 @@ describe("optional check summary", () => {
     expect(bindings.INTAKE_EMAIL.send).not.toHaveBeenCalled();
   });
 
-  it("keeps proof after the workbench and the pack directly after the diagnostic", () => {
+  it("keeps proof after the checker and the pack directly after the diagnostic", () => {
     const home = page("/", true);
-    expect(home.indexOf('class="proof"')).toBeGreaterThan(home.indexOf('id="workbench"'));
+    expect(home.indexOf('class="proof"')).toBeGreaterThan(home.indexOf('id="checker"'));
     expect(home).toMatch(/id="diagnosis"[\s\S]*id="pro-result"[\s\S]*id="capture-single"/);
     expect(home.match(/href="\/01\//g)).toHaveLength(2);
     expect(page("/security", true)).toContain("W-8BEN-E");

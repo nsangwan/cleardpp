@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
 export const OPS_APP = "cleardpp";
 export const SENTRY_DSN =
@@ -17,6 +18,9 @@ export type OpsEventPayload =
       kind: "funnel";
       stage:
         | "pageview"
+        | "checkout_exit_reason"
+        | "email_capture"
+        | "proof_click"
         | "real_run"
         | "own_data_success"
         | "sample_run"
@@ -25,6 +29,10 @@ export type OpsEventPayload =
         | "lead_intent"
         | "checkout_paid";
       route: string;
+      toolName?: string;
+      referrer?: string;
+      client?: string;
+      clientInfo?: { name: string };
       context?: string;
     }
   | {
@@ -283,6 +291,28 @@ export async function sendPaid(orderHash: string, tier: import("./pro").Tier = "
   }
 }
 
+// Stateless calls cannot rely on a previous initialize request. Only send
+// client families recognized by the Ops collector, never arbitrary names.
+const clients = new Set([
+  "claude", "claude-ai", "claude-desktop", "claude-code", "claude-vscode",
+  "chatgpt", "codex", "codex-mcp-client", "cursor", "vscode", "cline", "windsurf",
+  "gemini-cli", "mcp-inspector", "inspector", "mcp-remote",
+]);
+
+export function mcpClient(req: Request, name: unknown) {
+  const agent = req.headers.get("user-agent")?.split(/[\s/]/, 1)[0];
+  for (const raw of [name, req.headers.get("mcp-client-name"), agent]) {
+    if (typeof raw !== "string" || raw.length > 64) continue;
+    const label = raw.trim().toLowerCase();
+    if (clients.has(label)) return label;
+  }
+  return "unknown";
+}
+
+export function ipHash(ip: string) {
+  return createHash("sha256").update(OPS_APP + ":" + ip).digest("hex").slice(0, 16);
+}
+
 export async function reportOps(
   event: OpsEventPayload,
   request?: Request,
@@ -294,17 +324,19 @@ export async function reportOps(
     };
     const ua = request?.headers.get("user-agent");
     if (ua) headers["User-Agent"] = ua;
-    const referrer = request?.headers.get("referer");
+    const referrer = (event.kind === "funnel" && event.referrer) || request?.headers.get("referer");
     const ref =
       referrer && /^https?:\/\//i.test(referrer)
         ? URL.parse(referrer)?.origin
         : undefined;
     if (ref) headers["Referer"] = ref;
 
+    const ip = request?.headers.get("cf-connecting-ip");
+    const actor = ip && event.kind === "funnel" ? ipHash(ip) : undefined;
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",
       headers,
-      body: JSON.stringify(ref ? { ...event, referrer: ref } : event),
+      body: JSON.stringify({ ...event, referrer: ref, ipHash: actor }),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});

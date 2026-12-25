@@ -15,12 +15,19 @@ if (navigator.sendBeacon) {
     else post(body);
     return true;
     function post(body) {
-      fetch(endpoint, {
+      let event;
+      try { event = JSON.parse(body); } catch { return; }
+      if (!event || event.stage === "upgrade_click") return;
+      const funnel = event.kind === "funnel";
+      fetch(funnel ? "/api/funnel" : endpoint, {
         method: "POST",
-        body,
+        body: funnel ? JSON.stringify({
+          stage: event.stage, route: event.route, context: event.context,
+          referrer: event.referrer ? new URL(event.referrer).origin : undefined,
+        }) : body,
         credentials: "omit",
         keepalive: true,
-        mode: "no-cors",
+        mode: funnel ? "cors" : "no-cors",
       }).catch(() => {});
     }
   };

@@ -119,13 +119,16 @@ it("routes the shared script's legacy beacon to the new collector only in produc
       "https://ops.pistacks.com/v1/beacon",
       expect.objectContaining({ body: "{}", credentials: "omit" }),
     );
-    const body = JSON.stringify({ stage: "upgrade_click", context: "shared" });
+    navigator.sendBeacon(legacy, JSON.stringify({ stage: "upgrade_click" }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const body = JSON.stringify({ kind: "funnel", stage: "pageview" });
     navigator.sendBeacon(
       legacy,
       new Blob([body], { type: "application/json" }),
     );
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-    expect(fetch.mock.calls[1][1].body).toBe(body);
+    expect(fetch.mock.calls[1][0]).toBe("/api/funnel");
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ stage: "pageview" });
     vi.stubGlobal("isInternalTraffic", () => true);
     navigator.sendBeacon(legacy, body);
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -155,7 +158,7 @@ it.each(["price", "need_approval", "missing_feature", "dont_trust_output"])(
       await import("../public/app.js");
       expect(prompt.hidden).toBe(false);
       prompt.onclick({ target: { closest: () => ({ value }) } });
-      expect(fetch.mock.calls[0][0]).toBe("https://ops.pistacks.com/v1/event");
+      expect(fetch.mock.calls[0][0]).toBe("/api/funnel");
       const body = fetch.mock.calls[0][1].body;
       expect(JSON.parse(body)).toMatchObject({
         stage: "checkout_exit_reason", context: value, route: "/pricing#" + value,

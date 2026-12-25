@@ -329,7 +329,7 @@ it("QR includes modules", () => {
 });
 it("resolver HTML redaction", async () => {
   const html = await (await get(path)).text();
-  expect(html).toContain("Compiled & Verified by ClearDPP");
+  expect(html).toContain("Compiled &amp; Verified by ClearDPP");
   expect(html).not.toContain(r.economicOperatorEori);
 });
 it.each(["application/json", "application/ld+json"])(
@@ -874,7 +874,15 @@ it.each([
 });
 
 it("offers first-party checkout in the verification card", () => {
-  const html = page("/", false);
+  const home = page("/", false);
+  expect(home).toContain("Load Sample Battery CSV");
+  expect(home.indexOf('href="/checkout/pack49"')).toBeLessThan(home.indexOf('id="checker"'));
+  for (const route of ["/", "/pricing", "/eu-battery-passport-qr-checker"]) {
+    const markup = page(route, true);
+    expect(markup.match(/Need a lower price/g)).toHaveLength(1);
+    expect(markup).toContain('/checkout/pack49">Get the $49 one-time EU Battery Passport Readiness Pack →</a><details class="price-feedback">');
+  }
+  const html = page("/industrial-battery-passport-2kwh", false);
   expect(html.match(/data-preset=/g)).toHaveLength(4);
   const card = html.split('id="verification"')[1].split("</article>")[0];
   expect(card).toContain('hidden id="pro-result"');
@@ -1202,7 +1210,9 @@ it.each([
     return new Response(null, { status: 204 });
   });
   const navigation = {
+    "CF-Connecting-IP": "192.0.2.42",
     "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15",
+    "Sec-Fetch-Site": "same-origin",
     "Sec-Fetch-Mode": "navigate",
     "Sec-Fetch-Dest": "document",
     "Sec-Fetch-User": "?1",
@@ -1241,6 +1251,7 @@ it.each([
     { ...navigation, "User-Agent": "curl/8" },
     { ...navigation, "User-Agent": "Mozilla/5.0 Googlebot" },
     { ...navigation, "User-Agent": "Mozilla/5.0 HeadlessChrome/144" },
+    ...["", "none", "same-site", "cross-site"].map(site => ({ ...navigation, "Sec-Fetch-Site": site })),
     { ...navigation, "Sec-Fetch-User": "" },
     { ...navigation, "Sec-Fetch-Mode": "cors" },
     { ...navigation, "Sec-Fetch-Dest": "iframe" },
@@ -1281,12 +1292,12 @@ it.each([
   expect(repeat.headers.has("Set-Cookie")).toBe(false);
   expect(response.headers.get("Location")).toBe(env.POLAR_CHECKOUT_URL);
   expect(events).toEqual([
-    expect.objectContaining({ stage: "upgrade_click", route: path }),
+    expect.objectContaining({ stage: "upgrade_click", route: path, ipHash: expect.stringMatching(/^[a-f0-9]{16}$/) }),
   ]);
 });
 
 it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Ops and Sentry", async () => {
-  const remote = vi.fn(async () => new Response(null, { status: 204 }));
+  const remote = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", remote);
   const send = async (
     method: string,
@@ -1300,6 +1311,8 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
         headers: {
           "Content-Type": "application/json",
           "x-ops-capture": "1",
+          "CF-Connecting-IP": "192.0.2.7",
+          "MCP-Client-Name": "Codex",
           "X-PiStack-Internal": internal ? "1" : "0",
         },
         body: method
@@ -1352,13 +1365,21 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
   verifyUpgrade(
     await send("tools/call", {
       name: tools[1].name,
+      _meta: { clientInfo: { name: "private@example.org" } },
       arguments: { uri: link(r) },
     }),
   );
   expect(remote).toHaveBeenCalledOnce();
+  const payload = String(remote.mock.calls[0][1].body);
+  expect(JSON.parse(payload)).toMatchObject({
+    stage: "mcp_call", toolName: tools[1].name, client: "codex",
+    clientInfo: { name: "codex" }, ipHash: expect.stringMatching(/^[a-f0-9]{16}$/),
+  });
+  expect(payload).not.toContain("192.0.2.7");
+  expect(payload).not.toContain("private@example.org");
   expect(remote).toHaveBeenCalledWith(
     "https://ops.pistacks.com/v1/ingest",
-    expect.objectContaining({ body: expect.stringContaining("mcp_call") }),
+    expect.objectContaining({ body: payload }),
   );
 });
 
@@ -1429,4 +1450,34 @@ it.each(["pack49","starter29"])("keeps %s separate from configured Pro", async t
   expect(await (await getCheckout("text/html")).text()).toContain('value="'+tier+'" selected');
   const destination = "https://buy.polar.sh/" + tier;
   expect((await getCheckout("application/json", destination)).headers.get("Location")).toBe(destination);
+});
+
+it("accepts first-party browser stages without trusting client attribution or resolver IDs", async () => {
+  const events: Row[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    events.push(JSON.parse(String(init.body)));
+    return new Response(null, { status: 202 });
+  });
+  const ctx = createExecutionContext();
+  const send = (stage: string, site = "same-origin", route = "/") =>
+    worker.fetch(new Request(origin + "/api/funnel", {
+      method: "POST",
+      headers: {
+        origin, "sec-fetch-site": site, "x-ops-capture": "1",
+        "CF-Connecting-IP": "192.0.2.11",
+      },
+      body: JSON.stringify({ stage, route, ipHash: "spoof", referrer: "https://example.org/private" }),
+    }), env, ctx);
+  for (const stage of ["upgrade_click", "checkout_paid", "mcp_call"])
+    expect((await send(stage)).status).toBe(400);
+  expect((await send("real_run", "cross-site")).status).toBe(403);
+  expect((await send("pageview", "same-origin", "/01/123/21/private")).status).toBe(204);
+  expect((await send("sample_run")).status).toBe(204);
+  await waitOnExecutionContext(ctx);
+  expect(events).toMatchObject([
+    { stage: "pageview", route: "/01", referrer: "https://example.org" },
+    { stage: "sample_run", route: "/", ipHash: expect.stringMatching(/^[a-f0-9]{16}$/) },
+  ]);
+  expect(events[0].ipHash).toBe(events[1].ipHash);
+  expect(JSON.stringify(events)).not.toContain("192.0.2.11");
 });

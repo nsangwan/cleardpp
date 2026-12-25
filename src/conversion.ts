@@ -1,4 +1,4 @@
-import { OPS_APP, emitOps } from "./opsTelemetry";
+import { OPS_APP, emitOps, ipHash } from "./opsTelemetry";
 import {
   BILLING_CURRENCIES,
   getPublicConfig,
@@ -45,7 +45,7 @@ async function enforcePerIpRateLimit(
   maxRequests: number,
   windowMs: number,
 ): Promise<boolean> {
-  const ip = getClientIp(request);
+  const ip = ipHash(getClientIp(request));
   if (binding && typeof binding.limit === "function") {
     const res = await binding.limit({ key: ip });
     return Boolean(res?.success);
