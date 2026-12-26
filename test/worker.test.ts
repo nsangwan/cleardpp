@@ -1338,6 +1338,19 @@ it("attributes discovery and tool attempts once, excluding malformed JSON and no
   expect((await send("")).error.code).toBe(-32700);
   expect(await send("notifications/initialized")).toEqual({ accepted: true });
   expect(remote).not.toHaveBeenCalled();
+  const expectPrivateTelemetry = (agent: string) => {
+    for (const [, init] of remote.mock.calls) {
+      expect(init.headers).toEqual({
+        "Content-Type": "application/json",
+        "User-Agent": agent,
+      });
+    }
+    expect(JSON.stringify(remote.mock.calls)).not.toMatch(/private|192\.0\.2\.7/);
+  };
+  await send("tools/list", { clientInfo: { name: "cline" } });
+  expect(remote).toHaveBeenCalledOnce();
+  expectPrivateTelemetry("cline-mcp-client");
+  remote.mockClear();
   const clientInfo = { name: "codex-mcp-client" };
   const methods = ["initialize", "tools/list", "resources/list", "prompts/list", "ping"];
   for (const method of methods) {
@@ -1352,6 +1365,7 @@ it("attributes discovery and tool attempts once, excluding malformed JSON and no
       toolName, clientInfo, client: clientInfo.name,
     })),
   );
+  expectPrivateTelemetry(clientInfo.name);
   remote.mockClear();
   expect(
     (await send("tools/call", { name: tools[1].name, arguments: {} })).error
@@ -1398,9 +1412,7 @@ it("attributes discovery and tool attempts once, excluding malformed JSON and no
     stage: "mcp_call", toolName: tools[1].name, client: "unknown",
     clientInfo: { name: "unknown" },
   });
-  expect(JSON.stringify(remote.mock.calls)).not.toContain("private");
-  expect(payload).not.toContain("192.0.2.7");
-  expect(payload).not.toContain("private@example.org");
+  expectPrivateTelemetry("unknown-mcp-client");
   expect(remote).toHaveBeenCalledWith(
     "https://ops.pistacks.com/v1/ingest",
     expect.objectContaining({ body: payload }),

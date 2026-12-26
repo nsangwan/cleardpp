@@ -326,7 +326,11 @@ export async function reportOps(
     if (event.route === "/mcp" || (request && new URL(request.url).pathname === "/mcp"))
       request = undefined;
     const ua = request?.headers.get("user-agent");
-    if (ua) headers["User-Agent"] = ua;
+    if (event.kind === "funnel" && event.stage === "mcp_call") {
+      // Ops treats missing or shorter-than-eight-character agents as bots.
+      const client = event.client && clients.has(event.client) ? event.client : "unknown";
+      headers["User-Agent"] = client.length < 8 ? `${client}-mcp-client` : client;
+    } else if (ua) headers["User-Agent"] = ua;
     const referrer = (event.kind === "funnel" && event.referrer) || request?.headers.get("referer");
     const ref =
       referrer && /^https?:\/\//i.test(referrer)
