@@ -322,6 +322,9 @@ export async function reportOps(
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
+    // Never forward caller-controlled headers or network identifiers for MCP.
+    if (event.route === "/mcp" || (request && new URL(request.url).pathname === "/mcp"))
+      request = undefined;
     const ua = request?.headers.get("user-agent");
     if (ua) headers["User-Agent"] = ua;
     const referrer = (event.kind === "funnel" && event.referrer) || request?.headers.get("referer");

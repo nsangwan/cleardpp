@@ -296,8 +296,8 @@ function normalizePassportRow(value: unknown): unknown {
           ? row[links[0]]
           : "";
   }
-  if (typeof row.gs1DigitalLink === "string")
-    row.gs1DigitalLink = normalizeResolverUri(row.gs1DigitalLink);
+  for (const key of ["gs1DigitalLink", "@id"])
+    if (typeof row[key] === "string") row[key] = normalizeResolverUri(row[key]);
   if (typeof row.disassemblyManualUrl === "string")
     row.disassemblyManualUrl = normalizeResolverUri(row.disassemblyManualUrl);
 

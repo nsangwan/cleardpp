@@ -15,7 +15,7 @@ import { checkoutUrl, upgrade, checkoutLocation } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { demos, samples, isSampleRecord, type Row } from "./samples";
-import { mcp, serverCard, serverInfo, versions } from "./mcp";
+import { mcp, repairHint, serverCard, serverInfo, versions } from "./mcp";
 import { normalizeMcpArguments } from "./normalize";
 import { extract } from "./extract";
 import { invoiceFallback, page, passport, badge, routes } from "./pages";
@@ -297,7 +297,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "- MCP Manifest: " + base + "/.well-known/mcp.json",
           "",
           "## Pricing & Upgrade",
-          "- $49 one-time · 25 SKUs · zero auto-renewal " + checkoutUrl,
+          "- $49 one-time EU Battery Passport Readiness Pack · 25 SKUs · zero auto-renewal " + checkoutUrl,
           "- Starter ($29/mo) " + base + "/checkout/starter29",
           "- ClearDPP Pro ($99/mo) Polar Checkout: " + base + "/checkout/pro",
           "- Wise B2B Invoice (EUR, GBP, USD, CAD): " +
@@ -470,8 +470,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
             result,
           });
       }
-      if (!result.valid && path !== "/mcp")
+      if (!result.valid && path !== "/mcp") {
         friction("DPP-05", result.errors[0]);
+        return json({ ...result, error: "DPP-05", repairHint: repairHint(1) }, 400);
+      }
       return json(result);
     }
     const rows: Row[] = args.rows ?? [args.row ?? args];
@@ -504,8 +506,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       const failed = reports[bad].checks.find((c) => c.status === "fail")!;
       if (path !== "/mcp" || !["DPP-01", "DPP-05"].includes(failed.id))
         friction(failed.id, failed.message);
+      const report = { ...reports[bad], rowNumber: bad + 1 };
+      if (path !== "/mcp" && failed.id === "DPP-05")
+        return json({ ...report, error: failed.id, repairHint: repairHint(0) }, 400);
       return json(
-        { ...reports[bad], rowNumber: bad + 1 },
+        report,
         path === "/api/verify" ? 200 : 422,
       );
     }
@@ -558,7 +563,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   if (path === "/mcp") {
     return mcp(body, run, (toolName) => {
-      const client = mcpClient(req, body.params?._meta?.clientInfo?.name ?? body.params?.clientInfo?.name);
+      const client = mcpClient(req, body.params?._meta?.clientInfo?.name ?? body.params?.clientInfo?.name ?? body.clientInfo?.name);
       emitOps(ctx, req, {
         app, kind: "funnel", stage: "mcp_call", route: path,
         toolName, client, clientInfo: { name: client },

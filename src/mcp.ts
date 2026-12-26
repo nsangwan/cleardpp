@@ -218,6 +218,8 @@ export function serverCard() {
       endpoint: base + "/mcp",
     },
     capabilities: {
+      resources: {},
+      prompts: {},
       tools: {
         listChanged: false,
       },
@@ -235,7 +237,8 @@ export function serverCard() {
     pricing: {
       freeTier:
         "Unlimited 26-rule EU Battery Passport checks, GS1 Digital Link validations & Article 77 scope checks; 2 free published passports/month",
-      offers: upgrade().offers,
+      plan: offers.pack49.plan,
+      offers,
       proPlan: "ClearDPP Pro ($99/mo)",
       checkoutUrl,
       checkoutRoute: checkoutUrl,
@@ -245,8 +248,7 @@ export function serverCard() {
     tools,
   };
 }
-function repairHint(i: number, failure?: Row) {
-  const { checkoutUrl, wiseInvoiceUrl } = serverCard().pricing;
+export function repairHint(i: number, failure?: Row) {
   const example = link(samples[0]);
   const guidance =
     i < 0
@@ -254,19 +256,13 @@ function repairHint(i: number, failure?: Row) {
       : failure && failure.id !== "DPP-05"
         ? failure.id + " (" + failure.field + "): " + failure.message
         : i === 0
-          ? "Supply a complete battery record with gtin and serial as non-empty strings. Omit both gs1DigitalLink and @id to generate the link, or match your GTIN-14, serial and optional lot exactly. Example field " +
+          ? "Supply a complete battery record with gtin and serial as non-empty strings. Omit both gs1DigitalLink and @id to generate the link, or use HTTPS without credentials and match your GTIN-14, serial and optional lot exactly. Example field " +
             JSON.stringify({ gs1DigitalLink: example })
           : i === 2
             ? 'Provide category and positive energy, e.g. {"batteryCategory":"LMT","ratedEnergyKwh":0.72}'
             : "Call validate_gs1_digital_link with an HTTPS resolver, valid GTIN-14 and serial, without credentials, query or fragment. Example arguments " +
               JSON.stringify({ uri: example });
-  return (
-    guidance.replace(/\.$/, "") +
-    ". $49 one-time · 25 SKUs · zero auto-renewal " +
-    checkoutUrl +
-    " · Starter $29/mo " + base + "/checkout/starter29 · Pro $99/mo " + base + "/checkout/pro · Wise " +
-    wiseInvoiceUrl
-  );
+  return guidance.replace(/\.$/, "") + ". " + billing;
 }
 
 function hasInput(i: number, args: Row) {
@@ -322,6 +318,15 @@ export async function mcp(
   if (body.jsonrpc !== "2.0" || typeof method !== "string")
     return error(-32600, "Invalid Request");
   if (id === undefined) return new Response(null, { status: 202 });
+  // Count each recognized request once, including calls that need repair.
+  const i = method === "tools/call"
+    ? tools.findIndex((t) => t.name === params?.name)
+    : -1;
+  if (method === "tools/call") onCall(tools[i]?.name ?? "unknown");
+  else if (["initialize", "tools/list", "resources/list", "prompts/list", "ping"].includes(method))
+    onCall(method);
+  else return error(-32601, "Method not found");
+
   if (
     params !== undefined &&
     (!params || typeof params !== "object" || Array.isArray(params))
@@ -333,7 +338,7 @@ export async function mcp(
       result: {
         _meta,
         serverInfo,
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {}, prompts: {} },
         protocolVersion: versions.includes(params?.protocolVersion)
           ? params.protocolVersion
           : versions.at(-1),
@@ -341,8 +346,8 @@ export async function mcp(
     });
   if (method === "ping") return respond({ result: {} });
   if (method === "tools/list") return respond({ result: { tools, _meta } });
-  if (method !== "tools/call") return error(-32601, "Method not found");
-  const i = tools.findIndex((t) => t.name === params?.name);
+  if (method === "resources/list") return respond({ result: { resources: [] } });
+  if (method === "prompts/list") return respond({ result: { prompts: [] } });
   const args =
     i >= 0 ? normalizeMcpArguments(tools[i].name, params.arguments) : undefined;
   if (!args || !hasInput(i, args))
@@ -377,7 +382,6 @@ export async function mcp(
         data: { ...result, _meta },
       },
     });
-  if (i !== 2 || response.ok) onCall(tools[i].name);
   result.proUpgrade = _meta.upgrade;
   return respond({
     result: {

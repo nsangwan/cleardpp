@@ -141,7 +141,7 @@ async function captureFriction(
   }
 }
 
-it("rejects invalid MCP links before funnel or friction telemetry", async () => {
+it("counts invalid MCP links only as tool attempts", async () => {
   const uri = "http://g.org/01/96385074/21/!";
   const event = await captureFriction(
     "/mcp",
@@ -153,7 +153,7 @@ it("rejects invalid MCP links before funnel or friction telemetry", async () => 
     },
     true,
   );
-  expect(event).toBeUndefined();
+  expect(event).toMatchObject({ stage: "mcp_call", toolName: tools[1].name });
 });
 
 it("friction telemetry preserves the first failed passport check", async () => {
@@ -707,7 +707,7 @@ it.each([
         { jsonrpc: "2.0", id: 1, method: "tools/call", params },
         true,
       ),
-    ).toBeUndefined();
+    ).toMatchObject({ stage: "mcp_call", toolName: tools[1].name });
   },
 );
 
@@ -731,7 +731,7 @@ it.each([
         { jsonrpc: "2.0", id: 1, method: "tools/call", params },
         true,
       ),
-    ).toBeUndefined();
+    ).toMatchObject({ stage: "mcp_call", toolName: tools[0].name });
   },
 );
 
@@ -1296,7 +1296,7 @@ it.each([
   ]);
 });
 
-it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Ops and Sentry", async () => {
+it("attributes discovery and tool attempts once, excluding malformed JSON and notifications", async () => {
   const remote = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", remote);
   const send = async (
@@ -1312,18 +1312,19 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
           "Content-Type": "application/json",
           "x-ops-capture": "1",
           "CF-Connecting-IP": "192.0.2.7",
-          "MCP-Client-Name": "Codex",
+          "User-Agent": "private@example.org",
+          Referer: "https://private.example.org/path",
           "X-PiStack-Internal": internal ? "1" : "0",
         },
         body: method
-          ? JSON.stringify({ jsonrpc: "2.0", id: 7, method, params })
+          ? JSON.stringify({ jsonrpc: "2.0", id: method.startsWith("notifications/") ? undefined : 7, method, params })
           : "{",
       }),
       env,
       ctx,
     );
     await waitOnExecutionContext(ctx);
-    return response.json<Row>();
+    return response.status === 202 ? { accepted: true } as Row : response.json<Row>();
   };
   const verifyUpgrade = (response: Row) => {
     expect(Object.keys(response).sort()).toEqual(["id", "jsonrpc", "result"]);
@@ -1334,9 +1335,24 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
       wiseIntakeUrl: origin + "/api/v1/lead",
     });
   };
-  for (const method of ["initialize", "tools/list"])
-    verifyUpgrade(await send(method));
   expect((await send("")).error.code).toBe(-32700);
+  expect(await send("notifications/initialized")).toEqual({ accepted: true });
+  expect(remote).not.toHaveBeenCalled();
+  const clientInfo = { name: "codex-mcp-client" };
+  const methods = ["initialize", "tools/list", "resources/list", "prompts/list", "ping"];
+  for (const method of methods) {
+    const reply = await send(method, { clientInfo });
+    if (method === "initialize" || method === "tools/list") verifyUpgrade(reply);
+    else expect(reply.result).toEqual(method === "ping" ? {} : { [method.split("/")[0]]: [] });
+  }
+  await send("tools/call", { name: tools[2].name, _meta: { clientInfo }, arguments: { category: "EV", kwh: 2 } });
+  expect(remote.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual(
+    [...methods, tools[2].name].map(toolName => ({
+      app: "cleardpp", route: "/mcp", kind: "funnel", stage: "mcp_call",
+      toolName, clientInfo, client: clientInfo.name,
+    })),
+  );
+  remote.mockClear();
   expect(
     (await send("tools/call", { name: tools[1].name, arguments: {} })).error
       .code,
@@ -1361,7 +1377,14 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
       },
     });
   }
-  expect(remote).not.toHaveBeenCalled();
+  expect(remote.mock.calls.map(([, init]) => JSON.parse(String(init.body)).toolName))
+    .toEqual([tools[1].name, tools[0].name, tools[0].name, tools[1].name]);
+  remote.mockClear();
+  for (const params of [null, [], "private", { name: "private@example.org" }])
+    expect((await send("tools/call", params)).error.code).toBe(-32602);
+  expect(remote.mock.calls.map(([, init]) => JSON.parse(String(init.body)).toolName))
+    .toEqual(Array(4).fill("unknown"));
+  remote.mockClear();
   verifyUpgrade(
     await send("tools/call", {
       name: tools[1].name,
@@ -1372,9 +1395,10 @@ it("attaches upgrade metadata inside JSON-RPC results and keeps probes out of Op
   expect(remote).toHaveBeenCalledOnce();
   const payload = String(remote.mock.calls[0][1].body);
   expect(JSON.parse(payload)).toMatchObject({
-    stage: "mcp_call", toolName: tools[1].name, client: "codex",
-    clientInfo: { name: "codex" }, ipHash: expect.stringMatching(/^[a-f0-9]{16}$/),
+    stage: "mcp_call", toolName: tools[1].name, client: "unknown",
+    clientInfo: { name: "unknown" },
   });
+  expect(JSON.stringify(remote.mock.calls)).not.toContain("private");
   expect(payload).not.toContain("192.0.2.7");
   expect(payload).not.toContain("private@example.org");
   expect(remote).toHaveBeenCalledWith(
@@ -1480,4 +1504,46 @@ it("accepts first-party browser stages without trusting client attribution or re
   ]);
   expect(events[0].ipHash).toBe(events[1].ipHash);
   expect(JSON.stringify(events)).not.toContain("192.0.2.11");
+});
+
+it.each(["/api/check-url", "/api/verify", "/api/compile"])(
+  "%s returns actionable DPP-05 failures and accepts normalized links",
+  async (path) => {
+    const submit = (uri: string) => post(path, path === "/api/check-url" ? { uri } : { ...r, gs1_url: uri });
+    for (const prefix of ["http://", "https://user:pass@"]) {
+      const response = await submit(link(r).replace("https://", prefix));
+      expect(response.status).toBe(400);
+      const report = await response.json<Row>();
+      expect(report.error).toBe("DPP-05");
+      expect(report.repairHint).toContain("HTTPS");
+      expect(report.repairHint).toContain(origin + "/checkout/pack49");
+      expect(report.repairHint).toContain(origin + "/pricing#pricing-wise-panel");
+    }
+    expect((await submit(link(r).replace("https://", ""))).status).toBe(200);
+  },
+);
+
+it("keeps MCP caller headers out of Worker exception reports", async () => {
+  const remote = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", remote);
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(origin + "/mcp", {
+      method: "POST",
+      headers: { "x-ops-capture": "1", "User-Agent": "private@example.org", Referer: "https://private.example.org" },
+      body: "{}",
+    }),
+    { ...env, DPP_DO: undefined } as unknown as Env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(500);
+  expect(remote).toHaveBeenCalled();
+  expect(JSON.stringify(remote.mock.calls)).not.toContain("private");
+});
+
+it("normalizes bare passport @id without upgrading explicit HTTP", async () => {
+  const bare = link(r).slice(8);
+  expect((await post("/api/verify", { ...r, "@id": bare })).status).toBe(200);
+  expect((await post("/api/verify", { ...r, "@id": "http://" + bare })).status).toBe(400);
 });
