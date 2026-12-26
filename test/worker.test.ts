@@ -1196,6 +1196,17 @@ it("accepts only bearer-scoped entitlement checks with a bounded empty payload",
   expect(await response.json()).toEqual({ pro: true });
 });
 
+function checkoutReference(response: Response, destination: string) {
+  expect(response.status).toBe(307);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  const url = new URL(response.headers.get("Location")!);
+  const refs = url.searchParams.getAll("reference_id");
+  expect(refs).toEqual([expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)]);
+  url.searchParams.delete("reference_id");
+  expect(url.href).toBe(destination);
+  return refs[0];
+}
+
 it.each([
   "/checkout",
   "/api/checkout",
@@ -1290,7 +1301,9 @@ it.each([
   );
   expect(repeat.status).toBe(307);
   expect(repeat.headers.has("Set-Cookie")).toBe(false);
-  expect(response.headers.get("Location")).toBe(env.POLAR_CHECKOUT_URL);
+  expect(checkoutReference(response, env.POLAR_CHECKOUT_URL)).not.toBe(
+    checkoutReference(repeat, env.POLAR_CHECKOUT_URL),
+  );
   expect(events).toEqual([
     expect.objectContaining({ stage: "upgrade_click", route: path, ipHash: expect.stringMatching(/^[a-f0-9]{16}$/) }),
   ]);
@@ -1485,7 +1498,11 @@ it.each(["pack49","starter29"])("keeps %s separate from configured Pro", async t
   expect((await getCheckout("application/json",env.POLAR_CHECKOUT_URL)).status).toBe(503);
   expect(await (await getCheckout("text/html")).text()).toContain('value="'+tier+'" selected');
   const destination = "https://buy.polar.sh/" + tier;
-  expect((await getCheckout("application/json", destination)).headers.get("Location")).toBe(destination);
+  const target = destination + "?campaign=pack";
+  const redirect = async () => checkoutReference(
+    await getCheckout("application/json", target + "&reference_id=stale"), target,
+  );
+  expect(await redirect()).not.toBe(await redirect());
 });
 
 it("accepts first-party browser stages without trusting client attribution or resolver IDs", async () => {

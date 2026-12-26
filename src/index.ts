@@ -160,8 +160,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "/pricing#pricing-wise-panel",
         503,
       );
+    const destination = new URL(location);
+    destination.searchParams.set("reference_id", crypto.randomUUID());
     const headers = new Headers({
-      Location: location,
+      Location: destination.href,
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
     });

@@ -523,7 +523,7 @@ const HEADER_SYNONYMS: [RegExp, string][] = [
 
 export function extractHeaderUnit(rawHeader: string): string | undefined {
   const h = rawHeader.toLowerCase();
-  if (/kg\s*co[2₂]e\s*\/\s*kwh/.test(h)) return "kg_co2e_per_kwh";
+  if (/kg\s*co[2₂]e\s*(?:\/|per)\s*kwh/.test(h)) return "kg_co2e_per_kwh";
   if (/kg\s*co[2₂]e/.test(h)) return "kg_co2e";
   if (/mg\s*\/\s*kg/.test(h)) return "mg/kg";
   // If header has an explicit parenthesized unit, match it as a whole unit so "(kWh/kg)" never matches "kWh"

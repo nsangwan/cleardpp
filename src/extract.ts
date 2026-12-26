@@ -1,6 +1,11 @@
 import { parameterSheet } from "./parameters";
 import { parse } from "csv-parse/sync";
 import { samples, type Row } from "./samples";
+// The downloadable template explicitly asks for both markings.
+export function templateColumn(header: string) {
+  return header === "ceAndSeparateCollectionMarked" ? "ceMarked" : header;
+}
+
 export function extract(raw: string, onRecord?: (record: Row) => void): Row[] {
   const text = raw.trim();
   const sheet = parameterSheet(text);
@@ -12,7 +17,12 @@ export function extract(raw: string, onRecord?: (record: Row) => void): Row[] {
   if (/^[\[{]/.test(text)) data = JSON.parse(text);
   else if (text.split("\n")[0].includes(","))
     data = parse(text, {
-      columns: true,
+      columns(headers: string[]) {
+        const columns = headers.map(templateColumn);
+        if (columns.filter((key) => key === "ceMarked").length > 1)
+          throw Error("Conflicting marking columns");
+        return columns;
+      },
       trim: true,
       skip_empty_lines: true,
       bom: true,

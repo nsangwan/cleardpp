@@ -10,7 +10,22 @@ import {
   parseLocalizedNumberAndUnit,
 } from "../src/ingestPrimitives";
 import { samples } from "../src/samples";
-import { scope } from "../src/verifier";
+import { scope, verify } from "../src/verifier";
+import template from "../public/template.csv?raw";
+import { batchVerify } from "../src/batch";
+import { extract } from "../src/extract";
+
+it("round-trips the downloadable CSV with a new serial through upload, paste and batch", async () => {
+  const text = template.replace("EBIKE-2027-001", "CUSTOM-008");
+  const imported = await ingestDocument({ filename: "own.csv", text });
+  if ("error" in imported) throw Error(imported.error);
+  for (const row of [imported.rows[0], extract(text)[0]]) {
+    expect(row).toMatchObject({ serial: "CUSTOM-008", gtin: "04260731420010", ceMarked: true, carbonFootprintKgCo2ePerKwh: 62 });
+    expect(verify(row).valid).toBe(true);
+  }
+  expect(() => extract("ceAndSeparateCollectionMarked,ceAndSeparateCollectionMarked\nfalse,true")).toThrow("Conflicting marking columns");
+  expect(batchVerify(text, true, () => {})).toMatchObject({ summary: { passed: 1 } });
+});
 
 describe("Pillar 1 — Messy Real-World Battery Data Ingestion", () => {
   it("parses EU/US numbers, narrow NBSP, units, and preserves detection-limit qualifiers without numeric coercion", () => {

@@ -1,7 +1,7 @@
 import { normalizeRowGtin } from "./normalize";
 import { parameterSheet } from "./parameters";
 import { parse } from "csv-parse/sync";
-import { fieldValue } from "./extract";
+import { fieldValue, templateColumn } from "./extract";
 import { upgrade as buildUpgrade } from "./pro";
 import { isSampleRecord, type Row } from "./samples";
 import { verify } from "./verifier";
@@ -26,7 +26,8 @@ export function batchVerify(
           trim: true,
           skip_empty_lines: true,
           to: 26,
-          columns(headers: string[]) {
+          columns(rawHeaders: string[]) {
+            const headers = rawHeaders.map(templateColumn);
             if (
               headers.includes("") ||
               new Set(headers).size !== headers.length
