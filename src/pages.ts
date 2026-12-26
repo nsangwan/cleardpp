@@ -222,12 +222,23 @@ ${summaryCapture("batch")}<aside hidden id="batch-offer"><h3>${offer.plan}</h3><
 </article>
 <div id="single"><div class="presets" role="group" aria-label="Load and verify a sample">${order.map((i) => `<button type="button" data-preset="${i}" aria-controls="data verification">${i === 2 ? "Load" : "Load &amp; verify"} ${i === index && diagnostic ? diagnostic.preset : presets[i]}<span>${i === 2 ? "See 4 caught defects →" : "26/26 PASS →"}</span></button>`).join("")}</div>
 <div class="grid"><article><div class="bar"><h3>Pack &amp; supplier ledger</h3><button id="importBtn" class="secondary">↑ Import data</button></div>
-<div hidden id="import"><textarea id="raw" placeholder="Paste CSV, JSON, JSON-LD or key: value lines"></textarea><input type="file" id="file" accept=".csv,.json,.jsonld,.txt"><button id="parse">Import</button> <button id="ai" class="secondary">Auto-extract text</button><p id="importMsg"></p></div>
+<div hidden id="import"><textarea id="raw" placeholder="Paste CSV, JSON, JSON-LD or key: value lines"></textarea><label class="file-drop"><span>Upload supplier .xlsx, .csv, .tsv, or .pdf</span><input type="file" id="file" accept=".xlsx,.xls,.csv,.tsv,.pdf,.json,.jsonld,.txt"></label><button id="parse">Import</button> <button id="ai" class="secondary">Auto-extract text</button><p id="importMsg" role="status"></p><div id="evidence-summary" hidden></div></div>
 <select id="sample" aria-label="Load sample">${samples.map((s, i) => `<option value="${i}" ${i === index ? "selected" : ""}>${esc(s.model)}</option>`).join("")}<option value="">Start blank</option></select>
 <form id="data">${["Identification", "Manufacturer & dates", "Electrical properties", "Carbon footprint", "Recycled content", "Safety & repair", "Conformity"].map((t, i) => `<details ${(carbon ? i === 3 || i === 4 : i === 0 || (path === industrial && i === 2)) ? "open" : ""}><summary>${t}</summary><div class="fields">${fields(keys.slice(starts[i], starts[i + 1]), r)}</div></details>`).join("")}</form>
 <button class="secondary" id="invite">Create 7-day cell supplier link ↗</button><div id="invitation"></div></article>
-<article id="verification"><div class="bar"><h3>Annex XIII verification</h3><strong id="score" role="status">26 / 26 passed</strong></div>
+<article id="verification"><div class="bar"><h3>Annex XIII verification</h3><div class="bar-actions"><button type="button" id="open-advisor" class="secondary">Ask Passport Engineer</button><strong id="score" role="status">26 / 26 passed</strong></div></div>
 <p id="diagnosis" hidden></p>
+<div id="deliverables-bar" class="deliverables-bar" hidden>
+  <small>AUDITOR-READY DELIVERABLES (DRAFT / PRE-FLIGHT)</small>
+  <div class="deliverables-actions">
+    <button type="button" id="dl-workbook" class="secondary">↓ Readiness Workbook (.xlsx)</button>
+    <button type="button" id="dl-label" class="secondary">↓ Housing Label Proof (.svg)</button>
+    <button type="button" id="dl-cert-public" class="secondary">↓ Audit Certificate (.html)</button>
+    <button type="button" id="dl-chase" class="secondary">↓ Supplier Chase Pack (.md)</button>
+    <button type="button" id="dl-draft-jsonld" class="secondary">↓ Draft JSON-LD (.json)</button>
+  </div>
+  <p id="deliverables-msg" role="status"></p>
+</div>
 <aside hidden id="pro-result">${path === "/" ? "" : packOffer()}<p>25 SKUs · zero auto-renewal<br>JSON-LD, GS1 Digital Link and Annex XIII report</p><p id="pro-context" class="pro-context" hidden></p>${diagnostic ? `<p>${diagnostic.benefit}</p>` : ""}
 ${starterButton()} ${proButton()}${wiseInvoicePanel("result")}</aside>
 <div class="preview"><div id="qr">${compile(r).qrSvg}</div><div><small>GS1 DIGITAL LINK (ISO/IEC 18975)</small><div id="uri">${link(r)}</div><p id="scope">Article 77 · Mandatory from 18 Feb 2027</p></div></div>
@@ -236,7 +247,16 @@ ${path === generator ? '<button class="secondary" id="svg" disabled>Download SVG
 <p>Compile to publish public fields at the QR resolver and issue repair &amp; authority bearer tokens. Samples are already live.</p>
 <button id="compile">Compile &amp; publish →</button><div id="output"></div><p><a id="demo" href="${link(r)}">Open live sample passport ↗</a></p>
 ${summaryCapture("single")}</article></div></div>
-<script type="application/json" id="samples">${JSON.stringify(samples)}</script></section>`;
+<script type="application/json" id="samples">${JSON.stringify(samples)}</script></section>
+<div id="advisor-root" hidden></div>
+<dialog id="publish-confirm-dialog" class="confirm-dialog" aria-labelledby="publish-dialog-title">
+  <h3 id="publish-dialog-title">Publish permanent QR passport?</h3>
+  <p id="publish-dialog-copy">Publishing creates a permanent public JSON-LD passport at the GS1 QR URL and issues one-time Repair and Authority bearer tokens. Save those tokens before leaving this tab.</p>
+  <div class="confirm-dialog-actions">
+    <button type="button" id="publish-confirm-ok">Confirm &amp; publish</button>
+    <button type="button" id="publish-confirm-cancel" class="secondary">Cancel</button>
+  </div>
+</dialog>`;
 }
 const anchor = `<section class="note"><h2>Statutory threshold on 18 February 2027</h2><p>Under <a href="https://eur-lex.europa.eu/eli/reg/2023/1542/oj/eng">Regulation (EU) 2023/1542 (Article 77 &amp; Annex XIII)</a>, every EV battery, every Light Means of Transport (LMT) e-bike or e-scooter battery (with zero kWh floor), and every industrial or BESS battery strictly above 2 kWh placed on the EU market requires a machine-readable Digital Battery Passport. An industrial unit rated at exactly 2.00 kWh falls outside Article 77.</p><p>Lock GTIN-14 check digits, importer EORI numbers, and cell-maker recycled-content declarations before printing housing labels. The <a href="https://single-market-economy.ec.europa.eu/single-market/digital-product-passport_en">European Commission DPP schedule</a> targets 20 July 2026 for EU DPP Registry operation under <a href="https://eur-lex.europa.eu/eli/reg_impl/2026/1778/oj/eng">Implementing Regulation (EU) 2026/1778</a>.</p></section>`;
 export function page(path: string, polar: boolean) {

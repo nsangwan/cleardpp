@@ -34,9 +34,15 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "DPP_DO", "class_name": "DppWorkspaceDO" }],
+    "bindings": [
+      { "name": "DPP_DO", "class_name": "DppWorkspaceDO" },
+      { "name": "DPP_ADVISOR_AGENT", "class_name": "DppAdvisorAgent" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DppWorkspaceDO"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["DppWorkspaceDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["DppAdvisorAgent"] }
+  ],
   "vars": {
     "SENTRY_DSN": "https://cfa8fc9e15b7b45bdfafe7f8ad92f62c@o4511750465650688.ingest.de.sentry.io/4512598227812432",
     "POLAR_CHECKOUT_URL": "https://buy.polar.sh/polar_cl_gBCnAAPulAn68bRAksH0rg24TvQEYLkMlKCc336P5vv",

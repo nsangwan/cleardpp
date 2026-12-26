@@ -1,7 +1,22 @@
+import { routeAgentRequest } from "agents";
 import { captureRun, hasEvalExclusion } from "./evals";
 import { polarWebhook } from "./polar";
 import registry from "../server.json";
 import { batchVerify } from "./batch";
+import {
+  clearAdvisorSessionCookie,
+  isAllowedAdvisorOrigin,
+  isRoomOwnedBySession,
+  mintAdvisorSession,
+  readVerifiedAdvisorSession,
+} from "./advisorAuth";
+import {
+  buildAuditCertificateHtml,
+  buildHousingLabelSvg,
+  buildReadinessWorkbook,
+  buildSupplierChasePack,
+} from "./deliverables";
+import { ingestDocument, MAX_JSON_INGEST_BYTES, MAX_UPLOAD_BYTES } from "./ingest";
 import {
   readBoundedUtf8Body,
   priceFeedback,
@@ -20,11 +35,13 @@ import { normalizeMcpArguments } from "./normalize";
 import { extract } from "./extract";
 import { invoiceFallback, page, passport, badge, routes } from "./pages";
 export { DppWorkspaceDO } from "./workspace";
+export { DppAdvisorAgent } from "./advisorAgent";
 type Bindings = Env & {
   POLAR_BENEFIT_ID?: string;
   POLAR_ORGANIZATION_ID?: string;
   PRO_KEY?: string;
   POLAR_WEBHOOK_SECRET?: string;
+  ADVISOR_SESSION_SECRET?: string;
 };
 const key = "5c6092d468ae1af94bb8fb58d7d04f63";
 const checkoutHosts = new Set(["cleardpp.pistacks.com", "dpp.pistacks.com", "dpp.preps.in"]);
@@ -183,6 +200,124 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   if (path === "/health" && (req.method === "GET" || req.method === "HEAD"))
     return json({ ok: true });
+  if (path === "/api/v1/advisor/session") {
+    if (req.method !== "POST" && req.method !== "DELETE") {
+      return fail("POST or DELETE required", 405);
+    }
+    if (!isAllowedAdvisorOrigin(req, u)) return fail("Origin denied", 403);
+    if (req.method === "DELETE") {
+      return Response.json(
+        { ok: true },
+        {
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Set-Cookie": clearAdvisorSessionCookie(u),
+          },
+        },
+      );
+    }
+    const existing = readVerifiedAdvisorSession(req, env, u);
+    if (existing) {
+      return json({ ok: true, sessionId: existing.sessionId, expiresAt: existing.exp * 1000 });
+    }
+    const minted = mintAdvisorSession(env, u);
+    if (!minted) return fail("Advisor session service unavailable", 503);
+    return Response.json(
+      { ok: true, sessionId: minted.sessionId, expiresAt: minted.expiresAt },
+      {
+        headers: {
+          "Cache-Control": "private, no-store",
+          "Set-Cookie": minted.setCookie,
+        },
+      },
+    );
+  }
+  if (path.startsWith("/agents/")) {
+    const agentMatch = /^\/agents\/dpp-advisor-agent\/([^/]+)(?:\/.*)?$/.exec(path);
+    if (!agentMatch) return fail("Not found", 404);
+    if (!isAllowedAdvisorOrigin(req, u)) return fail("Origin denied", 403);
+    const session = readVerifiedAdvisorSession(req, env, u);
+    if (!session) return fail("Advisor session required", 401);
+    const room = decodeURIComponent(agentMatch[1]);
+    if (!isRoomOwnedBySession(room, session.sessionId)) {
+      return fail("Forbidden conversation room", 403);
+    }
+    const advisorEnv = {
+      AI: env.AI,
+      DPP_ADVISOR_AGENT: env.DPP_ADVISOR_AGENT,
+      INTENT_LIMIT: env.INTENT_LIMIT,
+    } as unknown as Env;
+    const guardHook = async (request: Request) => {
+      const reqUrl = new URL(request.url);
+      if (!isAllowedAdvisorOrigin(request, reqUrl)) return fail("Origin denied", 403);
+      const s = readVerifiedAdvisorSession(request, env, reqUrl);
+      if (!s || !isRoomOwnedBySession(room, s.sessionId)) return fail("Forbidden", 403);
+      return request;
+    };
+    const agentResponse = await routeAgentRequest(req, advisorEnv, {
+      onBeforeConnect: guardHook,
+      onBeforeRequest: guardHook,
+    });
+    return agentResponse ?? fail("Agent route not found", 404);
+  }
+  if (path === "/api/v1/ingest") {
+    if (!post) return fail("POST required", 405);
+    if (req.headers.has("Origin") && req.headers.get("Origin") !== u.origin)
+      return fail("Origin denied", 403);
+    if (env.INTAKE_LIMIT) {
+      const { success } = await env.INTAKE_LIMIT.limit({
+        key: "ingest:" + ipHash(req.headers.get("CF-Connecting-IP") || "local"),
+      });
+      if (!success) return fail("Too many file uploads. Please wait a minute.", 429);
+    }
+    const ct = req.headers.get("content-type")?.toLowerCase() ?? "";
+    let filename = "upload.csv";
+    let bytes: Uint8Array | undefined;
+    let text: string | undefined;
+    if (ct.startsWith("multipart/form-data")) {
+      const cl = Number(req.headers.get("content-length") ?? "0");
+      if (cl > MAX_UPLOAD_BYTES + 128 * 1024) return fail("Uploaded file exceeds the 4 MiB limit.", 413);
+      let form: FormData;
+      try {
+        form = await req.formData();
+      } catch {
+        return fail("Invalid multipart form upload.", 400);
+      }
+      const file = form.get("file");
+      if (!(file instanceof File)) return fail("Upload a file under the 'file' field.", 400);
+      if (file.size > MAX_UPLOAD_BYTES) return fail("Uploaded file exceeds the 4 MiB limit.", 413);
+      filename = file.name || filename;
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } else if (ct.startsWith("application/json")) {
+      const rawIngest = await readBoundedUtf8Body(req, MAX_JSON_INGEST_BYTES);
+      if (rawIngest === null) return fail("Input exceeds upload size limit.", 413);
+      let parsed: Row;
+      try {
+        parsed = JSON.parse(rawIngest);
+      } catch {
+        return fail("Invalid JSON", 400);
+      }
+      filename = typeof parsed.filename === "string" && parsed.filename.trim() ? parsed.filename.trim() : filename;
+      if (typeof parsed.contentBase64 === "string" && parsed.contentBase64.length > 0) {
+        try {
+          const decoded = Buffer.from(parsed.contentBase64, "base64");
+          if (decoded.byteLength > MAX_UPLOAD_BYTES) return fail("Uploaded file exceeds the 4 MiB limit.", 413);
+          bytes = new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength);
+        } catch {
+          return fail("Invalid base64 file content.", 400);
+        }
+      } else if (typeof parsed.text === "string") {
+        text = parsed.text;
+      } else {
+        return fail("Provide 'contentBase64' or 'text'.", 400);
+      }
+    } else {
+      return fail("Send multipart/form-data or application/json", 415);
+    }
+    const result = await ingestDocument({ filename, bytes, text });
+    if ("error" in result) return fail(result.error, result.status);
+    return json(result, 200);
+  }
   if (
     u.hostname === "dpp.preps.in" &&
     (req.method === "GET" || req.method === "HEAD")
@@ -323,7 +458,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         url: base + "/mcp",
         protocolVersions: versions,
       });
-    const m = path.match(/^\/01\/(\d{14})\/21\/([\w.-]+)(?:\/10\/([\w.-]+))?$/),
+    const mLegacy = path.match(/^\/01\/(\d{14})\/21\/([\w.-]+)(?:\/10\/([\w.-]+))?$/),
+      mCanonical = path.match(/^\/01\/(\d{14})\/10\/([\w.-]+)\/21\/([\w.-]+)$/),
+      m = mLegacy
+        ? [mLegacy[0], mLegacy[1], mLegacy[2], mLegacy[3] || ""]
+        : mCanonical
+          ? [mCanonical[0], mCanonical[1], mCanonical[3], mCanonical[2]]
+          : null,
       b = path.match(/^\/badge\/(\d{14})\/([\w.-]+)\.svg$/);
     if (m || b || path === "/badge/demo.svg") {
       const [, g, s, batch] = m ||
@@ -583,6 +724,130 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     );
   if (path === "/api/license")
     return licenseStatus(env, bearer);
+  if (path.startsWith("/api/v1/export/")) {
+    // Returns authoritative persisted record ONLY when digest matches the requested tier (P0-4)
+    const resolvePublished = async (
+      row: Row,
+      tier: "public" | "internal",
+    ): Promise<{ published: boolean; row: Row }> => {
+      if (!row.gtin || !row.serial) return { published: false, row };
+      const gtin14 = String(row.gtin).replace(/[\s-]+/g, "").padStart(14, "0");
+      const serial = String(row.serial);
+      const demoMatch = demos.find((d) => d.gtin === gtin14 && d.serial === serial);
+      const stored = demoMatch
+        ? { row: demoMatch, access: 2 }
+        : await db.read(gtin14 + "/" + serial, tier === "internal" ? bearer : "");
+      if (!stored) return { published: false, row };
+      if (tier === "internal" && stored.access < 2) return { published: false, row };
+      const tierKey = tier === "internal" ? "authority" : "public";
+      const submittedSha = hash(JSON.stringify(documents(row).tiers[tierKey]));
+      const storedSha = hash(JSON.stringify(documents(stored.row).tiers[tierKey]));
+      if (submittedSha !== storedSha) return { published: false, row };
+      return { published: true, row: stored.row };
+    };
+
+    if (path === "/api/v1/export/draft-bundle") {
+      const row = (body.row ?? body) as Row;
+      if (!row || typeof row !== "object" || Array.isArray(row)) return fail("Supply a battery record.");
+      const bundle = {
+        status: "unpublished_draft",
+        registeredInEuRegistry: false,
+        hostedResolverActive: false,
+        generatedAt: new Date().toISOString(),
+        ...documents(row),
+        verification: verify(row),
+      };
+      return new Response(JSON.stringify(bundle, null, 2), {
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="cleardpp-preflight-bundle.json"',
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
+
+    if (path === "/api/v1/export/label-svg") {
+      const row = (body.row ?? body) as Row;
+      if (!row || typeof row !== "object" || Array.isArray(row)) return fail("Supply a battery record.");
+      const resolved = await resolvePublished(row, "public");
+      const svg = buildHousingLabelSvg(resolved.row, resolved.published);
+      return new Response(svg, {
+        headers: {
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="cleardpp-housing-label.svg"',
+          "Content-Security-Policy": "default-src 'none'",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
+
+    if (path === "/api/v1/export/certificate") {
+      const row = (body.row ?? body) as Row;
+      const tier = body.tier === "internal" ? "internal" : "public";
+      if (!row || typeof row !== "object" || Array.isArray(row)) return fail("Supply a battery record.");
+      const resolved = await resolvePublished(row, tier);
+      const certHtml = buildAuditCertificateHtml(resolved.row, { tier, published: resolved.published });
+      return new Response(certHtml, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Disposition": `attachment; filename="cleardpp-${tier}-certificate.html"`,
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
+
+    if (path === "/api/v1/export/workbook" || path === "/api/v1/export/supplier-chase") {
+      const rows: Row[] = Array.isArray(body.rows) ? body.rows : [body.row ?? body];
+      if (!rows.length || rows.length > 50 || rows.some((r) => !r || typeof r !== "object" || Array.isArray(r))) {
+        return fail("Supply 1–50 battery records.");
+      }
+      if (rows.length > 1) {
+        const { pro } = await account();
+        if (!pro || (rows.length > 25 && pro !== true)) {
+          return json(
+            {
+              error:
+                rows.length > 25
+                  ? "Exporting 26–50 SKUs requires ClearDPP Pro ($99/mo)."
+                  : "Multi-SKU workbook and chase-pack exports start at $49 one-time for 25 SKUs.",
+              _meta: { upgrade: upgrade() },
+            },
+            402,
+          );
+        }
+      }
+      if (path === "/api/v1/export/workbook") {
+        const xlsxBytes = buildReadinessWorkbook(rows);
+        return new Response(xlsxBytes, {
+          headers: {
+            "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": 'attachment; filename="cleardpp-readiness-workbook.xlsx"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+          },
+        });
+      }
+      const portalUrl =
+        typeof body.supplierPortalUrl === "string" &&
+        /^https:\/\/(?:cleardpp|dpp)\.pistacks\.com\/supplier\/[a-f0-9.-]+$/i.test(body.supplierPortalUrl)
+          ? body.supplierPortalUrl
+          : undefined;
+      const md = buildSupplierChasePack(rows, { supplierPortalUrl: portalUrl });
+      return new Response(md, {
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="cleardpp-supplier-chase-pack.md"',
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
+    return fail("Not found", 404);
+  }
   if (path === "/api/invite") {
     const invite = await db.invite(body.row ?? body);
     return json({ ...invite, url: u.origin + "/supplier/" + invite.token });

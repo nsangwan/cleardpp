@@ -4,8 +4,9 @@
   "scripts": {
     "test": "vitest run",
     "types": "wrangler types",
-    "typecheck": "tsc --noEmit",
-    "dev": "wrangler dev --local --port 5101"
+    "build:client": "esbuild src/client/advisor.tsx --bundle --minify --format=iife --target=es2022 --outfile=public/advisor-app.js",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "dev": "wrangler dev --local --ip 127.0.0.1 --port 5101"
   },
   "keywords": [],
   "author": "",
@@ -13,18 +14,30 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.11.1",
     "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
     "prettier": "^3.10.2",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
     "wrangler": "4.172.1"
   },
   "dependencies": {
+    "@ai-sdk/react": "^4.0.216",
+    "@cloudflare/ai-chat": "^0.13.0",
     "@sentry/cloudflare": "^11.27.0",
+    "agents": "^0.38.1",
+    "ai": "^7.1.20",
     "csv-parse": "^7.0.3",
     "digital-link.js": "^1.4.3",
     "i18n-iso-countries": "^7.14.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "standardwebhooks": "^1.4.2",
-    "uqr": "^0.1.2"
+    "unpdf": "^3.1.0",
+    "uqr": "^0.1.2",
+    "xlsx": "^0.18.5",
+    "zod": "^4.6.7"
   },
   "type": "module"
 }

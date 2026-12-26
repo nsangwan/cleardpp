@@ -284,12 +284,91 @@ function download(name, data, format = "application/json") {
   const a = document.createElement("a");
   a.download = name;
   a.href = URL.createObjectURL(
-    new Blob([typeof data === "string" ? data : JSON.stringify(data)], {
+    new Blob([typeof data === "string" || data instanceof Blob ? data : JSON.stringify(data)], {
       type: format,
     }),
   );
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function apiDownload(path, body, fallbackName, key = sessionStorage.getItem("pro")) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-ClearDPP-UI": "1",
+      ...(isInternalTraffic() ? { "X-PiStack-Internal": "1" } : {}),
+      ...(key ? { Authorization: "Bearer " + key } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw Error(err.error || "Download failed (" + response.status + ")");
+  }
+  const blob = await response.blob();
+  const disp = response.headers.get("content-disposition") || "";
+  const match = /filename="([^"]+)"/.exec(disp);
+  download(match ? match[1] : fallbackName, blob, blob.type || "application/octet-stream");
+}
+let advisorLoadingPromise = null;
+function openAdvisorPanel(autoPrompt) {
+  if (window.__cleardppOpenAdvisor) {
+    window.__cleardppOpenAdvisor(autoPrompt);
+    return;
+  }
+  // Record pending open so React opens immediately on mount (fixes first-click race, P1-11)
+  window.__cleardppPendingAdvisorOpen = { prompt: autoPrompt };
+  if (!advisorLoadingPromise) {
+    advisorLoadingPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "/advisor-app.js";
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("Could not load advisor"));
+      document.head.append(s);
+    });
+  }
+  advisorLoadingPromise
+    .then(() => {
+      if (window.__cleardppOpenAdvisor && window.__cleardppPendingAdvisorOpen) {
+        const pending = window.__cleardppPendingAdvisorOpen;
+        window.__cleardppPendingAdvisorOpen = null;
+        window.__cleardppOpenAdvisor(pending.prompt);
+      }
+    })
+    .catch(() => {
+      advisorLoadingPromise = null;
+      window.__cleardppPendingAdvisorOpen = null;
+    });
+}
+function confirmPublishDialog(count) {
+  const dlg = $("#publish-confirm-dialog");
+  if (!dlg || typeof dlg.showModal !== "function") return Promise.resolve(true);
+  const copy = $("#publish-dialog-copy");
+  if (copy) {
+    copy.textContent =
+      "Publish the public fields of " +
+      count +
+      " record(s) at permanent QR URLs? Save the private Repair and Authority bearer tokens before leaving this tab.";
+  }
+  return new Promise((resolve) => {
+    const okBtn = $("#publish-confirm-ok");
+    const cancelBtn = $("#publish-confirm-cancel");
+    const cleanup = (val) => {
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      dlg.oncancel = null;
+      if (dlg.open) dlg.close();
+      resolve(val);
+    };
+    okBtn.onclick = () => cleanup(true);
+    cancelBtn.onclick = () => cleanup(false);
+    dlg.oncancel = (e) => {
+      e.preventDefault();
+      cleanup(false);
+    };
+    dlg.showModal();
+  });
 }
 if ($("#batch")) {
   const modes = document.querySelectorAll(".modes button"),
@@ -402,7 +481,75 @@ if ($("#data")) {
   let rows = [],
     revision = 0,
     runTracked = false,
-    timer;
+    timer,
+    workspaceGen = 0,
+    workspaceId = "ws-" + Math.random().toString(36).slice(2, 10),
+    activeRowIndex = 0,
+    activeRowId = "row-1",
+    allEvidence = [],
+    activeFilename = "",
+    lastReport = null;
+  const workspaceListeners = new Set();
+  function resetWorkspaceContext(newRows, evidence, filename) {
+    workspaceGen++;
+    rows = newRows || [];
+    activeRowIndex = 0;
+    activeRowId = "row-1";
+    workspaceId = "ws-" + Math.random().toString(36).slice(2, 10);
+    allEvidence = evidence || [];
+    activeFilename = filename || "";
+    lastReport = null;
+    const evBox = $("#evidence-summary");
+    if (evBox && !allEvidence.length) {
+      evBox.hidden = true;
+      evBox.replaceChildren();
+    }
+  }
+  function getWorkspaceSnapshot() {
+    const data = values(form);
+    const failedCount = lastReport ? lastReport.checks.filter((x) => x.status === "fail").length : undefined;
+    const rowEvidence = allEvidence.filter((e) => (e.rowIndex ?? 0) === activeRowIndex);
+    return {
+      workspaceId,
+      rowId: activeRowId,
+      revision,
+      data,
+      evidence: rowEvidence,
+      scoreText: $("#score")?.textContent || "",
+      failedCount,
+      filename: activeFilename,
+    };
+  }
+  function notifyWorkspace() {
+    const snap = getWorkspaceSnapshot();
+    for (const fn of workspaceListeners) fn(snap);
+  }
+  window.__cleardppWorkspace = {
+    getActive: getWorkspaceSnapshot,
+    subscribe(fn) {
+      workspaceListeners.add(fn);
+      return () => workspaceListeners.delete(fn);
+    },
+    applyPatch(wsId, rowId, baseRev, changes) {
+      if (wsId !== workspaceId || rowId !== activeRowId || baseRev !== revision) {
+        return { ok: false, error: "Pack was edited after this proposal was generated." };
+      }
+      workspaceGen++;
+      for (const ch of changes) {
+        const input = form.querySelector('[name="' + ch.field + '"]');
+        if (!input) continue;
+        if (input.type === "checkbox") input.checked = ch.after === true;
+        else input.value = ch.after ?? "";
+      }
+      if (rows[activeRowIndex]) rows[activeRowIndex] = values(form);
+      select.selectedIndex = -1;
+      update("real_run");
+      return { ok: true, revision };
+    },
+  };
+  if ($("#open-advisor")) {
+    $("#open-advisor").onclick = () => openAdvisorPanel();
+  }
   function noteExport(label) {
     const offer = $("#pro-result");
     if (!offer) return;
@@ -424,7 +571,7 @@ if ($("#data")) {
   const lgm = $("#lgm-data") && JSON.parse($("#lgm-data").textContent);
   if (lgm) $("#lgm").onclick = () => {
     $('.modes button[aria-controls="single"]').click();
-    rows = [];
+    resetWorkspaceContext([], [], "");
     if (!select.querySelector('option[value="lgm"]'))
       select.add(new Option("LGM50 sample · 13S3P e-bike pack", "lgm"));
     select.value = "lgm";
@@ -475,11 +622,19 @@ if ($("#data")) {
             runTracked = true;
           }
           $("#pro-result").hidden = !stage;
+          if ($("#deliverables-bar")) $("#deliverables-bar").hidden = false;
           placePack();
+          lastReport = r;
           const count = r.checks.filter((x) => x.status === "pass").length;
+          const warnCount = r.checks.filter((x) => x.status === "warning").length;
+          const failCount = r.checks.filter((x) => x.status === "fail").length;
           summaryCapture("single", count, r.checks.length);
-          $("#score").textContent = count + " / 26 passed";
+          $("#score").textContent =
+            failCount === 0 && warnCount > 0
+              ? count + " / 26 passed (" + warnCount + " advisory)"
+              : count + " / 26 passed";
           $("#score").className = r.valid ? "" : "fail";
+          notifyWorkspace();
           $("#uri").textContent = r.gs1DigitalLink;
           $("#scope").textContent = r.scope.mandatory
             ? "Article 77 · Mandatory from 18 Feb 2027"
@@ -543,12 +698,14 @@ if ($("#data")) {
   }
   const select = $("#sample");
   form.oninput = () => {
+    workspaceGen++;
+    if (rows[activeRowIndex]) rows[activeRowIndex] = values(form);
     select.selectedIndex = -1;
     update("real_run");
   };
   function preset(value) {
     select.value = value;
-    rows = [];
+    resetWorkspaceContext([], [], "");
     load(samples[value] || {}, value ? "sample_run" : null);
     $("#importMsg").textContent = "";
   }
@@ -562,38 +719,191 @@ if ($("#data")) {
     };
   });
   $("#importBtn").onclick = () => ($("#import").hidden = !$("#import").hidden);
-  $("#file").onchange = async (e) =>
-    ($("#raw").value = await e.target.files[0].text());
-  for (const id of ["parse", "ai"])
+  let activeWarnings = [];
+  function renderEvidenceAndNav() {
+    const evBox = $("#evidence-summary");
+    if (!evBox) return;
+    evBox.replaceChildren();
+    const rowEv = allEvidence.filter((x) => (x.rowIndex ?? 0) === activeRowIndex && x.reviewRequired);
+    if (!rowEv.length && !activeWarnings.length && rows.length <= 1) {
+      evBox.hidden = true;
+      return;
+    }
+    evBox.hidden = false;
+    if (rows.length > 1) {
+      const nav = add(evBox, "div", "Active SKU: " + (activeRowIndex + 1) + " / " + rows.length + " ", "check");
+      const prevBtn = add(nav, "button", "← Prev", "secondary");
+      prevBtn.type = "button";
+      const nextBtn = add(nav, "button", "Next →", "secondary");
+      nextBtn.type = "button";
+      const switchRow = (idx) => {
+        rows[activeRowIndex] = values(form);
+        activeRowIndex = idx;
+        activeRowId = "row-" + (idx + 1);
+        workspaceGen++;
+        load(rows[idx], "real_run");
+        renderEvidenceAndNav();
+      };
+      prevBtn.onclick = () => switchRow((activeRowIndex - 1 + rows.length) % rows.length);
+      nextBtn.onclick = () => switchRow((activeRowIndex + 1) % rows.length);
+    }
+    for (const w of activeWarnings.slice(0, 3)) {
+      add(evBox, "div", "⚠ " + w, "check warning");
+    }
+    for (const ev of rowEv.slice(0, 6)) {
+      add(evBox, "div", "Review " + ev.field + ": " + (ev.warning || ev.rawValue), "check warning");
+    }
+  }
+  $("#file").onchange = async (e) => {
+    // Snapshot FileList synchronously before any async work
+    const selectedFiles = Array.from(e.target.files || []);
+    const selected = selectedFiles[0];
+    if (!selected) return;
+    const myGen = ++workspaceGen;
+    $("#importMsg").textContent = "Parsing " + selected.name + "…";
+    activeWarnings = [];
+    renderEvidenceAndNav();
+    try {
+      const fd = new FormData();
+      fd.append("file", selected, selected.name);
+      const resp = await fetch("/api/v1/ingest", {
+        method: "POST",
+        headers: {
+          "X-ClearDPP-UI": "1",
+          ...(isInternalTraffic() ? { "X-PiStack-Internal": "1" } : {}),
+        },
+        body: fd,
+      });
+      const result = await resp.json().catch(() => ({}));
+      if (myGen !== workspaceGen) return;
+      if (!resp.ok || !result.rows?.length) {
+        throw Error(result.error || "Could not parse uploaded file.");
+      }
+      resetWorkspaceContext(result.rows, result.evidence || [], selected.name);
+      activeWarnings = result.warnings || [];
+      $("#sample").selectedIndex = -1;
+      load(rows[0], "real_run");
+      const revCount = result.meta?.reviewRequiredCount || 0;
+      $("#importMsg").textContent =
+        "Loaded " +
+        rows.length +
+        " SKU(s) from " +
+        selected.name +
+        (result.meta?.sheet ? ' (sheet "' + result.meta.sheet + '")' : "") +
+        (revCount ? " · " + revCount + " field(s) flagged for review." : ".");
+      renderEvidenceAndNav();
+      notifyWorkspace();
+    } catch (err) {
+      if (myGen === workspaceGen) $("#importMsg").textContent = err.message;
+    }
+  };
+  if ($("#deliverables-bar")) {
+    const dlMsg = $("#deliverables-msg");
+    const activeRows = () => {
+      const current = values(form);
+      if (!rows.length) return [current];
+      return rows.map((r, i) => (i === activeRowIndex ? current : r));
+    };
     action(
-      $("#" + id),
+      $("#dl-workbook"),
       async () => {
-        rows = (
-          await api("/api/extract", { text: $("#raw").value, ai: id === "ai" })
-        ).rows;
-        $("#sample").selectedIndex = -1;
-        load(rows[0]);
-        $("#importMsg").textContent =
-          rows.length + " record(s) loaded. Editing the first record.";
+        dlMsg.textContent = "Generating Readiness Workbook…";
+        await apiDownload("/api/v1/export/workbook", { rows: activeRows() }, "cleardpp-readiness-workbook.xlsx");
+        dlMsg.textContent = "Downloaded Readiness Workbook (.xlsx).";
+        noteExport("Readiness Workbook (.xlsx)");
       },
-      $("#importMsg"),
+      dlMsg,
     );
+    action(
+      $("#dl-label"),
+      async () => {
+        dlMsg.textContent = "Generating Housing Label Proof…";
+        await apiDownload("/api/v1/export/label-svg", { row: values(form) }, "cleardpp-housing-label.svg");
+        dlMsg.textContent = "Downloaded Housing Label Proof (.svg).";
+        noteExport("Housing Label Proof (.svg)");
+      },
+      dlMsg,
+    );
+    action(
+      $("#dl-cert-public"),
+      async () => {
+        dlMsg.textContent = "Generating Audit Certificate…";
+        await apiDownload("/api/v1/export/certificate", { row: values(form), tier: "public" }, "cleardpp-public-certificate.html");
+        dlMsg.textContent = "Downloaded Audit Certificate (.html).";
+        noteExport("Audit Certificate (.html)");
+      },
+      dlMsg,
+    );
+    action(
+      $("#dl-chase"),
+      async () => {
+        dlMsg.textContent = "Generating Supplier Chase Pack…";
+        await apiDownload("/api/v1/export/supplier-chase", { rows: activeRows() }, "cleardpp-supplier-chase-pack.md");
+        dlMsg.textContent = "Downloaded Supplier Chase Pack (.md).";
+        noteExport("Supplier Chase Pack (.md)");
+      },
+      dlMsg,
+    );
+    action(
+      $("#dl-draft-jsonld"),
+      async () => {
+        dlMsg.textContent = "Generating Pre-Flight Draft JSON-LD Bundle…";
+        await apiDownload("/api/v1/export/draft-bundle", { row: values(form) }, "cleardpp-preflight-bundle.json");
+        dlMsg.textContent = "Downloaded pre-flight draft JSON-LD bundle.";
+        noteExport("Draft JSON-LD Bundle");
+      },
+      dlMsg,
+    );
+  }
+  action(
+    $("#parse"),
+    async () => {
+      const myGen = ++workspaceGen;
+      const result = await api("/api/v1/ingest", { filename: "pasted.csv", text: $("#raw").value });
+      if (myGen !== workspaceGen) return;
+      resetWorkspaceContext(result.rows || [], result.evidence || [], "pasted.csv");
+      activeWarnings = result.warnings || [];
+      $("#sample").selectedIndex = -1;
+      load(rows[0], "real_run");
+      $("#importMsg").textContent =
+        rows.length + " record(s) loaded. Editing the first record.";
+      renderEvidenceAndNav();
+      notifyWorkspace();
+    },
+    $("#importMsg"),
+  );
+  action(
+    $("#ai"),
+    async () => {
+      const myGen = ++workspaceGen;
+      const parsedRows = (
+        await api("/api/extract", { text: $("#raw").value, ai: true })
+      ).rows;
+      if (myGen !== workspaceGen) return;
+      resetWorkspaceContext(parsedRows, [], "");
+      activeWarnings = [];
+      $("#sample").selectedIndex = -1;
+      load(rows[0]);
+      $("#importMsg").textContent =
+        rows.length + " record(s) loaded. Editing the first record.";
+      renderEvidenceAndNav();
+      notifyWorkspace();
+    },
+    $("#importMsg"),
+  );
   action(
     btn,
     async () => {
-      const row = values(form),
-        demo = !$("#demo").hidden && rows.length <= 1;
-      if (
-        !demo &&
-        !confirm(
-          "Publish the public fields of " +
-            Math.max(1, rows.length) +
-            " record(s) at permanent QR URLs? Save the private tokens before leaving.",
-        )
-      )
-        return;
+      const snapGen = workspaceGen;
+      const current = values(form);
+      const publishRows = rows.length ? rows.map((r, i) => (i === activeRowIndex ? current : r)) : [current];
+      const demo = !$("#demo").hidden && publishRows.length <= 1;
+      if (!demo && !(await confirmPublishDialog(publishRows.length))) return;
+      if (workspaceGen !== snapGen) {
+        throw Error("Pack changed while awaiting confirmation. Review and click publish again.");
+      }
       const result = await api("/api/compile", {
-        rows: [row, ...rows.slice(1)],
+        rows: publishRows,
       });
       if (!runTracked) track(demo ? "sample_run" : "real_run");
       runTracked = true;

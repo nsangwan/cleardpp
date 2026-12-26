@@ -16,6 +16,14 @@ export const link = (r: Row) =>
   "/21/" +
   r.serial +
   (r.batch ? "/10/" + r.batch : "");
+// GS1 Digital Link URI Syntax 1.4 ABNF canonical qualifier order: /01/{gtin}[/10/{batch}]/21/{serial}
+export const canonicalLink = (r: Row) =>
+  resolver +
+  "/01/" +
+  String(r.gtin).padStart(14, "0") +
+  (r.batch ? "/10/" + r.batch : "") +
+  "/21/" +
+  r.serial;
 export const restricted = [
   "disassemblyManualUrl",
   "minVoltageV",
