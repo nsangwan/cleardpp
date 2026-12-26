@@ -625,6 +625,7 @@ export class DppAdvisorAgent extends AIChatAgent<Env, AdvisorState> {
       "Use `diagnose_gtin_and_gs1` when checking or fixing GTIN Mod-10 check digits and GS1 URIs, and `evaluate_regulation_thresholds` for Article 77 scope and Article 8 documentation/minimum-content dates.",
       "Whenever concrete field corrections can fix failing checks on the active pack, ALWAYS call `propose_passport_patch` so the user receives a Confirm/Dismiss Action Proposal Card with projected score impact.",
       "STRICT INTEGRITY RULES:",
+      "- Always write GS1 Digital Link URLs with explicit Application Identifiers /01/{gtin14}/21/{serial} (and optional /10/{batch}); NEVER omit /01/ or /21/.",
       "- Never invent EORI numbers, test report references, EU Declaration of Conformity references, or confirm CE + separate-collection markings on the user's behalf.",
       "- Never divide total embodied kg CO2e by single-charge rated kWh; Article 7 intensity is kg CO2e per kWh of total energy delivered over expected service life.",
       "- Never coerce ND, Below LOQ, or < X ppm detection limits to numeric zero.",

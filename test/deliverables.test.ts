@@ -193,8 +193,18 @@ describe("Pillar 3 — Auditor-Ready Deliverables & Dual-Order GS1", () => {
     // 5. Lowercase "ev" cached scope matches Excel case-insensitive MANDATORY; numeric testReportRef expands to Cell Supplier
     const wbLower = XLSX.read(buildReadinessWorkbook([{ ...samples[0], batteryCategory: "ev", ratedEnergyKwh: 5 }]), { type: "array" });
     expect(wbLower.Sheets["Annex XIII Matrix"]["AR3"].v).toBe("MANDATORY");
-    const mdNumTest = buildSupplierChasePack([{ ...samples[0], testReportRef: 123 as unknown as string }]);
+    const mdNumTest = buildSupplierChasePack([{ ...samples[0], testReportRef: 123 as unknown as string }], {
+      evidence: [{ rowIndex: 0, field: "mercuryPpm", rawValue: "ND", warning: "Non-detect preserved", reviewRequired: true }],
+    });
     expect(mdNumTest).toContain("Action Required — Cell Supplier");
     expect(mdNumTest).toContain("testReportRef");
+    expect(mdNumTest).toContain("Captured Source Qualifications & Review Evidence");
+    expect(mdNumTest).toContain("ND");
+
+    // 6. Incomplete pack certificate shows Undetermined (Review Required) and Pending GTIN/Serial
+    const incompleteCert = buildAuditCertificateHtml({ model: "Cell Only" }, { tier: "public", published: false });
+    expect(incompleteCert).toContain("Undetermined (Review Required)");
+    expect(incompleteCert).toContain("Pending valid GTIN &amp; Serial");
+    expect(incompleteCert).not.toContain("00000000000000");
   });
 });

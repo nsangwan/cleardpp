@@ -244,6 +244,19 @@ describe("Pillar 1 — Messy Real-World Battery Data Ingestion", () => {
       expect(r7.evidence.find((e) => e.rowIndex === 0 && e.field === "model")?.source.row).toBe(2);
       expect(r7.evidence.find((e) => e.rowIndex === 1 && e.field === "model")?.source.row).toBe(4);
     }
+
+    // 6. Blind QA regression: lifecycle share headers & EU DoC Ref / UN 38.3 Test Report preserved
+    const lifecycleCsv = "Raw Materials (%),Manufacturing (%),Distribution (%),End of Life (%),EU DoC Ref,UN 38.3 Test Report\n55,35,6,4,DOC-ALP-2027,UN383-ALP-26\n";
+    const r8 = await ingestDocument({ filename: "lifecycle.csv", text: lifecycleCsv });
+    expect("error" in r8).toBe(false);
+    if (!("error" in r8)) {
+      expect(r8.rows[0].cfRawMaterialsPct).toBe(55);
+      expect(r8.rows[0].cfManufacturingPct).toBe(35);
+      expect(r8.rows[0].cfDistributionPct).toBe(6);
+      expect(r8.rows[0].cfEndOfLifePct).toBe(4);
+      expect(r8.rows[0].docReference).toBe("DOC-ALP-2027");
+      expect(r8.rows[0].testReportRef).toBe("UN383-ALP-26");
+    }
   });
 });
 

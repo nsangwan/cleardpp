@@ -839,7 +839,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         /^https:\/\/(?:cleardpp|dpp)\.pistacks\.com\/supplier\/[a-f0-9.-]+$/i.test(body.supplierPortalUrl)
           ? body.supplierPortalUrl
           : undefined;
-      const md = buildSupplierChasePack(rows, { supplierPortalUrl: portalUrl });
+      const evidence = Array.isArray(body.evidence) ? body.evidence.slice(0, 100) : undefined;
+      const md = buildSupplierChasePack(rows, { supplierPortalUrl: portalUrl, evidence });
       return new Response(md, {
         headers: {
           "Content-Type": "text/markdown; charset=utf-8",

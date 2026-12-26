@@ -358,10 +358,12 @@ export function classifyFieldOwner(field: string): {
  * explicit DRAFT PROOF stamp when unpublished, and conditional CE/collection cue only when ceMarked === true.
  */
 export function buildHousingLabelSvg(row: Row, published: boolean): string {
-  const gtin14 = String(row.gtin ?? "").replace(/[\s-]+/g, "").padStart(14, "0");
-  const serial = String(row.serial ?? "DRAFT");
-  const canonicalUri = canonicalLink({ ...row, gtin: gtin14, serial });
-  const rawQrSvg = qr(canonicalUri);
+  const rawGtin = String(row.gtin ?? "").replace(/[\s-]+/g, "");
+  const hasIdentity = rawGtin.length >= 8 && String(row.serial ?? "").trim().length > 0;
+  const gtin14 = rawGtin ? rawGtin.padStart(14, "0") : "PENDING";
+  const serial = String(row.serial ?? "").trim() || "PENDING";
+  const canonicalUri = hasIdentity ? canonicalLink({ ...row, gtin: gtin14, serial }) : "GS1 Digital Link pending valid GTIN & Serial";
+  const rawQrSvg = qr(hasIdentity ? canonicalUri : "https://cleardpp.pistacks.com/");
   // Extract inner SVG viewBox and paths from uqr output to embed cleanly while preserving its 4-module border
   const vbMatch = /viewBox="0 0 (\d+) (\d+)"/.exec(rawQrSvg);
   const qrSize = vbMatch ? Number(vbMatch[1]) : 45;
@@ -398,7 +400,7 @@ export function buildHousingLabelSvg(row: Row, published: boolean): string {
   <svg x="32" y="74" width="216" height="216" viewBox="0 0 ${qrSize} ${qrSize}">${qrInner}</svg>
   <text x="275" y="96" fill="#131a22" font-size="22" font-weight="700" font-family="-apple-system,Segoe UI,Arial,sans-serif">${safeXml(model)}</text>
   <text x="275" y="124" fill="#374151" font-size="14" font-family="-apple-system,Segoe UI,Arial,sans-serif">${safeXml(truncate(row.manufacturerName || "Manufacturer Pending", 42))}${row.manufacturingCountry ? ` · ${safeXml(row.manufacturingCountry)}` : ""}</text>
-  <text x="275" y="156" fill="#0f2942" font-size="14.5" font-weight="600" font-family="ui-monospace,Menlo,Consolas,monospace">${safeXml(truncate(specs, 44))}</text>
+  <text x="275" y="156" fill="#0f2942" font-size="13.5" font-weight="600" font-family="ui-monospace,Menlo,Consolas,monospace">${safeXml(truncate(specs, 52))}</text>
   <text x="275" y="186" fill="#131a22" font-size="13.5" font-family="ui-monospace,Menlo,Consolas,monospace">GTIN (01): ${safeXml(gtin14)}</text>
   <text x="275" y="210" fill="#131a22" font-size="13.5" font-family="ui-monospace,Menlo,Consolas,monospace">Serial (21): ${safeXml(truncate(serial, 24))}</text>
   ${row.batch ? `<text x="275" y="234" fill="#131a22" font-size="13.5" font-family="ui-monospace,Menlo,Consolas,monospace">Lot (10): ${safeXml(truncate(row.batch, 24))}</text>` : ""}
@@ -424,7 +426,17 @@ export function buildAuditCertificateHtml(
   const passed = report.checks.filter((c) => c.status === "pass").length;
   const warnings = report.checks.filter((c) => c.status === "warning").length;
   const failed = report.checks.filter((c) => c.status === "fail").length;
-  const qrSvg = qr(canonicalLink(row));
+  const rawGtin = String(row.gtin ?? "").replace(/[\s-]+/g, "");
+  const hasIdentity = rawGtin.length >= 8 && String(row.serial ?? "").trim().length > 0;
+  const displayUri = hasIdentity ? canonicalLink(row) : "Pending valid GTIN & Serial";
+  const qrSvg = qr(hasIdentity ? displayUri : "https://cleardpp.pistacks.com/");
+  const catKnown = ["EV", "LMT", "INDUSTRIAL", "SLI", "PORTABLE"].includes(String(row.batteryCategory ?? "").toUpperCase());
+  const kwhKnown = typeof row.ratedEnergyKwh === "number" && Number.isFinite(row.ratedEnergyKwh) && row.ratedEnergyKwh > 0;
+  const scopeLabel = !catKnown || !kwhKnown
+    ? "Undetermined (Review Required)"
+    : report.scope.mandatory
+      ? "Mandatory (18 Feb 2027)"
+      : "Outside Scope";
 
   const renderKvTable = (obj: Row) =>
     `<table><thead><tr><th>Attribute</th><th>Value</th></tr></thead><tbody>${Object.entries(obj)
@@ -485,7 +497,7 @@ export function buildAuditCertificateHtml(
       <small>REGULATION (EU) 2023/1542 · ARTICLE 77 &amp; ANNEX XIII TECHNICAL DOSSIER</small>
       <h1>${safeXml(row.model || row.serial || "Battery Passport Dossier")}</h1>
       <p>${pubBadge}</p>
-      <p><strong>Canonical GS1 Link:</strong> <code>${safeXml(canonicalLink(row))}</code><br>
+      <p><strong>Canonical GS1 Link:</strong> <code>${safeXml(displayUri)}</code><br>
       <strong>Public Payload SHA-256:</strong> <code>${safeXml(doc.registry.payloadSha256)}</code><br>
       <strong>Generated (UTC):</strong> ${safeXml(generatedAt)}</p>
     </div>
@@ -495,7 +507,7 @@ export function buildAuditCertificateHtml(
   <div class="metrics">
     <div class="card"><small>26-Rule Summary</small><strong>${passed} Pass · ${warnings} Warn · ${failed} Fail</strong></div>
     <div class="card"><small>Verifier Validity</small><strong>${report.valid ? "Valid (0 Failures)" : "Failing"}</strong></div>
-    <div class="card"><small>Article 77 Scope</small><strong>${report.scope.mandatory ? "Mandatory (18 Feb 2027)" : "Outside Scope"}</strong></div>
+    <div class="card"><small>Article 77 Scope</small><strong>${safeXml(scopeLabel)}</strong></div>
     <div class="card"><small>Registry Status</small><strong>${opts.published ? "Hosted Draft" : "Unpublished Draft"}</strong></div>
   </div>
 
@@ -525,7 +537,7 @@ export function buildAuditCertificateHtml(
  */
 export function buildSupplierChasePack(
   rows: Row[],
-  opts?: { supplierPortalUrl?: string; generatedAt?: string },
+  opts?: { supplierPortalUrl?: string; generatedAt?: string; evidence?: { rowIndex?: number; field: string; rawValue: string; warning?: string; reviewRequired?: boolean }[] },
 ): string {
   const generatedAt = opts?.generatedAt ?? new Date().toISOString().slice(0, 10);
   const sections: string[] = [
@@ -615,6 +627,15 @@ export function buildSupplierChasePack(
     }
     if (failChecks.length === 0 && warnChecks.length === 0) {
       sections.push(`All 26 technical checks passed (0 warnings) for this SKU. Retain supporting certificates below for EU market surveillance.`, ``);
+    }
+
+    const rowEv = (opts?.evidence ?? []).filter((e) => (e.rowIndex ?? 0) === i && e.reviewRequired);
+    if (rowEv.length) {
+      sections.push(
+        `### Captured Source Qualifications & Review Evidence`,
+        ...rowEv.map((e) => `- **${e.field}** (source value: \`${csvSafeText(e.rawValue)}\`): ${e.warning || "Confirm before publication."}`),
+        ``,
+      );
     }
 
     const docsNeeded = [

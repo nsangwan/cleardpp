@@ -497,10 +497,10 @@ const HEADER_SYNONYMS: [RegExp, string][] = [
   [/^(?:total\s*carbon\s*footprint|total\s*co2e|embodied\s*carbon|total\s*footprint)$/, "totalCarbonFootprintKgCo2e"],
   [/^(?:declared\s*lifetime\s*energy|lifetime\s*delivered\s*energy|total\s*lifetime\s*energy|service\s*life\s*energy)$/, "declaredLifetimeEnergyKwh"],
   [/^(?:carbon\s*footprint)$/, "carbonFootprintAmbiguous"],
-  [/^(?:cf\s*raw\s*materials(?:\s*pct)?|raw\s*materials?\s*share)$/, "cfRawMaterialsPct"],
-  [/^(?:cf\s*manufacturing(?:\s*pct)?|manufacturing\s*share|production\s*share)$/, "cfManufacturingPct"],
-  [/^(?:cf\s*distribution(?:\s*pct)?|distribution\s*share|transport\s*share)$/, "cfDistributionPct"],
-  [/^(?:cf\s*end\s*of\s*life(?:\s*pct)?|end\s*of\s*life\s*share|eol\s*share|recycling\s*share)$/, "cfEndOfLifePct"],
+  [/^(?:cf\s*raw\s*materials(?:\s*pct)?|raw\s*materials?(?:\s*share)?)$/, "cfRawMaterialsPct"],
+  [/^(?:cf\s*manufacturing(?:\s*pct)?|manufacturing(?:\s*share)?|production\s*share)$/, "cfManufacturingPct"],
+  [/^(?:cf\s*distribution(?:\s*pct)?|distribution(?:\s*share)?|transport\s*share)$/, "cfDistributionPct"],
+  [/^(?:cf\s*end\s*of\s*life(?:\s*pct)?|end\s*of\s*life(?:\s*share)?|eol\s*share|recycling\s*share)$/, "cfEndOfLifePct"],
   [/^(?:carbon\s*footprint\s*class|carbon\s*class|cf\s*class|performance\s*class)$/, "carbonFootprintClass"],
   [/^(?:recycled\s*cobalt(?:\s*pct)?|recycled\s*co(?:\s*pct)?|co\s*recycled)$/, "recycledCobaltPct"],
   [/^(?:recycled\s*lithium(?:\s*pct)?|recycled\s*li(?:\s*pct)?|li\s*recycled)$/, "recycledLithiumPct"],
@@ -513,8 +513,8 @@ const HEADER_SYNONYMS: [RegExp, string][] = [
   [/^(?:recycling\s*instructions|collection\s*instructions|disposal\s*instructions)$/, "recyclingInstructions"],
   [/^(?:disassembly\s*manual\s*url|repair\s*manual\s*url|disassembly\s*url|repair\s*url)$/, "disassemblyManualUrl"],
   [/^(?:bms\s*guidance|bms\s*instructions|bms\s*service)$/, "bmsGuidance"],
-  [/^(?:doc\s*reference|eu\s*doc(?:\s*ref)?|declaration\s*of\s*conformity(?:\s*ref)?)$/, "docReference"],
-  [/^(?:test\s*report\s*ref|test\s*report|un\s*38\s*3(?:\s*ref)?|lab\s*report(?:\s*ref)?)$/, "testReportRef"],
+  [/^(?:doc\s*ref(?:erence)?|eu\s*doc(?:\s*ref(?:erence)?)?|declaration\s*of\s*conformity(?:\s*ref(?:erence)?)?)$/, "docReference"],
+  [/^(?:test\s*report(?:\s*ref(?:erence)?)?|un\s*38\s*3(?:\s*test)?(?:\s*report)?(?:\s*ref)?|lab\s*report(?:\s*ref)?)$/, "testReportRef"],
   [/^(?:ce\s*marked|ce\s*and\s*separate\s*collection(?:\s*marked)?|ce\s*collection\s*marked)$/, "ceMarkedCombined"],
   [/^(?:ce\s*mark(?:ing)?|ce\s*affixed|ce\s*compliance)$/, "ceOnly"],
   [/^(?:separate\s*collection(?:\s*mark(?:ed|ing)?)?|wheelie\s*bin|weee\s*symbol|crossed\s*out\s*bin)$/, "separateCollectionMarked"],
@@ -561,7 +561,7 @@ export function mapSupplierHeader(rawHeader: string): MappedHeader | null {
   const cleaned = rawHeader
     .replace(/\([^)]*\)/g, " ")
     .replace(/\[[^\]]*\]/g, " ")
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([a-z])([A-Z][a-z])/g, "$1 $2")
     .replace(/[_\-/.:%]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()

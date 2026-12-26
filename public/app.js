@@ -593,6 +593,8 @@ if ($("#data")) {
     $("#pro-result").hidden = true;
     placePack();
     $("#score").textContent = "Checking…";
+    $("#uri").textContent = "—";
+    $("#scope").textContent = "Checking scope…";
     $("#checks").replaceChildren();
     const rev = ++revision;
     clearTimeout(timer);
@@ -720,10 +722,25 @@ if ($("#data")) {
   });
   $("#importBtn").onclick = () => ($("#import").hidden = !$("#import").hidden);
   let activeWarnings = [];
+  function updateDeliverablesLabels() {
+    const multi = rows.length > 1 && !sessionStorage.getItem("pro");
+    if ($("#dl-workbook")) {
+      $("#dl-workbook").textContent = multi
+        ? "↓ Readiness Workbook (" + rows.length + " SKUs · $49 Pack)"
+        : "↓ Readiness Workbook (.xlsx)";
+    }
+    if ($("#dl-chase")) {
+      $("#dl-chase").textContent = multi
+        ? "↓ Supplier Chase Pack (" + rows.length + " SKUs · $49 Pack)"
+        : "↓ Supplier Chase Pack (.md)";
+    }
+  }
   function renderEvidenceAndNav() {
+    updateDeliverablesLabels();
     const evBox = $("#evidence-summary");
     if (!evBox) return;
     evBox.replaceChildren();
+    if ($("#deliverables-msg")) $("#deliverables-msg").textContent = "";
     const rowEv = allEvidence.filter((x) => (x.rowIndex ?? 0) === activeRowIndex && x.reviewRequired);
     if (!rowEv.length && !activeWarnings.length && rows.length <= 1) {
       evBox.hidden = true;
@@ -838,7 +855,11 @@ if ($("#data")) {
       $("#dl-chase"),
       async () => {
         dlMsg.textContent = "Generating Supplier Chase Pack…";
-        await apiDownload("/api/v1/export/supplier-chase", { rows: activeRows() }, "cleardpp-supplier-chase-pack.md");
+        await apiDownload(
+          "/api/v1/export/supplier-chase",
+          { rows: activeRows(), evidence: allEvidence },
+          "cleardpp-supplier-chase-pack.md",
+        );
         dlMsg.textContent = "Downloaded Supplier Chase Pack (.md).";
         noteExport("Supplier Chase Pack (.md)");
       },
