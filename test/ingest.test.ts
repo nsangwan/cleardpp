@@ -246,3 +246,8 @@ describe("Pillar 1 — Messy Real-World Battery Data Ingestion", () => {
     }
   });
 });
+
+it("preserves the original GTIN and rejects overlong AI 01 values", () => {
+  expect(diagnoseGtin("04260731420010.0").cleaned).toBe("04260731420010");
+  expect(parseGs1ElementString("(01)042607314200109(21)A")?.gtin).toBeUndefined();
+});

@@ -1,5 +1,6 @@
+import { repairHint } from "./repair";
 import registry from "../server.json";
-import { base, link } from "./compiler";
+import { base } from "./compiler";
 import { normalizeMcpArguments } from "./normalize";
 import { checkoutUrl, upgrade } from "./pro";
 import { samples, type Row } from "./samples";
@@ -248,23 +249,6 @@ export function serverCard() {
     tools,
   };
 }
-export function repairHint(i: number, failure?: Row) {
-  const example = link(samples[0]);
-  const guidance =
-    i < 0
-      ? "Call tools/list and use an exact tool name and its input schema."
-      : failure && failure.id !== "DPP-05"
-        ? failure.id + " (" + failure.field + "): " + failure.message
-        : i === 0
-          ? "Supply a complete battery record with gtin and serial as non-empty strings. Omit both gs1DigitalLink and @id to generate the link, or use HTTPS without credentials and match your GTIN-14, serial and optional lot exactly. Example field " +
-            JSON.stringify({ gs1DigitalLink: example })
-          : i === 2
-            ? 'Provide category and positive energy, e.g. {"batteryCategory":"LMT","ratedEnergyKwh":0.72}'
-            : "Call validate_gs1_digital_link with an HTTPS resolver, valid GTIN-14 and serial, without credentials, query or fragment. Example arguments " +
-              JSON.stringify({ uri: example });
-  return guidance.replace(/\.$/, "") + ". " + billing;
-}
-
 function hasInput(i: number, args: Row) {
   if (i === 1)
     return (

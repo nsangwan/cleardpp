@@ -222,8 +222,8 @@ async function api(path, body, key = sessionStorage.getItem("pro"), preview = fa
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
   const result = await response.json();
-  // Keep rendering the complete validation report for a rejected resolver.
-  if (response.status === 400 && result.error === "DPP-05" &&
+  // Keep rendering the complete validation report for a rejected identifier or resolver.
+  if (response.status === 400 && ["DPP-01", "DPP-02", "DPP-05"].includes(result.error) &&
       (path === "/api/verify" || path === "/api/check-url")) return result;
   if (!response.ok)
     throw Error(

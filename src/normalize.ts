@@ -239,13 +239,33 @@ export function normalizeResolverUri(raw: string): string {
   }
 }
 
-export function normalizeGtin(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw;
-  if (/^[\d\s-]+$/.test(raw)) return raw.replace(/[\s-]+/g, "");
-  return raw;
+export function normalizeGtin(raw: string): string {
+  const value = raw.trim();
+  // Only unwrap a standalone AI 01. Never consume a serial or infer missing digits.
+  const ai = /^\(01\)\s*(\d{14})$/.exec(value);
+  if (ai) return ai[1];
+  const decimal = /^(\d{8}|\d{12,14})\.0+$/.exec(value);
+  if (decimal) return decimal[1];
+  return /^\d[\d\s-]*\d$/.test(value) ? value.replace(/[\s-]+/g, "") : value;
 }
 
-const gtinAliasKeys = ["productGtin", "gtin14", "gtin13", "ean13", "ean"];
+function gtinField(row: Row): unknown {
+  const primary = own(row, "gtin");
+  if (primary != null && (typeof primary !== "string" || primary.trim())) return primary;
+  const aliases = Object.keys(row).filter((key) =>
+    key !== "gtin" && typeof row[key] === "string" && row[key].trim() &&
+    /^(?:gtin(?:8|12|13|14)?|productgtin|ean(?:8|13)?|upc(?:a)?)$/i.test(
+      key.replace(/[ _-]/g, ""),
+    ),
+  );
+  return aliases.length === 1 ? row[aliases[0]] : primary;
+}
+
+export function normalizeRowGtin(row: Row): Row {
+  const gtin = gtinField(row);
+  return typeof gtin === "string" ? { ...row, gtin: normalizeGtin(gtin) } : row;
+}
+
 const serialAliasKeys = ["serialNumber"];
 const batchAliasKeys = ["batchNumber", "lotNumber", "lot"];
 
@@ -260,13 +280,7 @@ function firstNonBlankString(obj: Row, keys: string[]): string | undefined {
 function normalizePassportRow(value: unknown): unknown {
   const camelized = camelize(value);
   if (!isObject(camelized)) return camelized;
-  const row: Row = { ...camelized };
-
-  if (typeof row.gtin !== "string" || !row.gtin.trim()) {
-    const alias = firstNonBlankString(row, gtinAliasKeys);
-    if (alias !== undefined) row.gtin = alias;
-  }
-  if (typeof row.gtin === "string") row.gtin = normalizeGtin(row.gtin);
+  const row = normalizeRowGtin(camelized);
 
   if (typeof row.serial !== "string" || !row.serial.trim()) {
     const alias = firstNonBlankString(row, serialAliasKeys);
@@ -314,8 +328,7 @@ function maybeComposeDigitalLink(uri: string, args: Row): string {
   }
   if (u.username || u.password || /^https?:\/\/[^/]*@/.test(uri)) return uri;
   if ((u.pathname && u.pathname !== "/") || u.search || u.hash) return uri;
-  const gtinRaw =
-    own(args, "gtin") ?? own(args, "product_gtin") ?? own(args, "productGtin");
+  const gtinRaw = gtinField(args);
   const serialRaw =
     own(args, "serial") ??
     own(args, "serial_number") ??

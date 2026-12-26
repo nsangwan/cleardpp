@@ -1,3 +1,4 @@
+import { repairHint } from "./repair";
 import { Utils } from "digital-link.js";
 import countries from "i18n-iso-countries";
 import { documents, restricted, confidential, resolver } from "./compiler";
@@ -377,8 +378,12 @@ export function verify(r: Row) {
     "Prefer ≤120 characters. Maximum 256.",
     uri.length <= 256,
   );
+  const failure = checks.find((x) => x.status === "fail");
   return {
-    valid: !checks.some((x) => x.status === "fail"),
+    valid: !failure,
+    ...(failure && checks.some((c) => c.id === "DPP-05" && c.status === "fail")
+      ? { repairHint: repairHint(0, failure) }
+      : {}),
     checks,
     scope: s,
     gs1DigitalLink,

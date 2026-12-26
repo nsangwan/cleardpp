@@ -1,3 +1,4 @@
+import { normalizeGtin } from "./normalize";
 import countries from "i18n-iso-countries";
 import enLocale from "i18n-iso-countries/langs/en.json";
 import { codes, mod10 } from "./verifier";
@@ -129,7 +130,7 @@ export function diagnoseGtin(raw: string): {
       message: "GTIN appears truncated by spreadsheet scientific notation; re-export GTIN as text.",
     };
   }
-  const cleaned = trimmed.replace(/[\s-]+/g, "");
+  const cleaned = normalizeGtin(trimmed);
   const validLength = /^(?:\d{8}|\d{12,14})$/.test(cleaned);
   if (!validLength) {
     return {
@@ -169,7 +170,7 @@ export function parseGs1ElementString(raw: string): {
 } | null {
   const s = String(raw ?? "").trim();
   if (!/\(01\)/.test(s)) return null;
-  const gtin = /\(01\)\s*(\d{8,14})/.exec(s)?.[1];
+  const gtin = /\(01\)\s*(\d{14})(?=\s*(?:\(|$))/.exec(s)?.[1];
   const serial = /\(21\)\s*([^\s(]+)/.exec(s)?.[1];
   const batch = /\(10\)\s*([^\s(]+)/.exec(s)?.[1];
   if (!gtin && !serial && !batch) return null;
@@ -471,7 +472,7 @@ export type MappedHeader = {
 
 const HEADER_SYNONYMS: [RegExp, string][] = [
   [/^(?:model|battery\s*model|product\s*name|sku\s*name|designation|pack\s*name|model\s*name)$/, "model"],
-  [/^(?:gtin|gtin\s*14|gtin\s*13|ean|ean\s*13|product\s*gtin|barcode|ai\s*01)$/, "gtin"],
+  [/^(?:gtin(?:\s*(?:8|12|13|14))?|ean(?:\s*(?:8|13))?|upc(?:\s*a)?|product\s*gtin|barcode|ai\s*01)$/, "gtin"],
   [/^(?:serial|serial\s*no|serial\s*number|s\s*n|unit\s*id|pack\s*serial|ai\s*21)$/, "serial"],
   [/^(?:batch|batch\s*no|batch\s*number|lot|lot\s*no|lot\s*number|ai\s*10)$/, "batch"],
   [/^(?:economic\s*operator\s*eori|eori|importer\s*eori|operator\s*eori|eori\s*number)$/, "economicOperatorEori"],

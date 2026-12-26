@@ -30,7 +30,8 @@ import { checkoutUrl, upgrade, checkoutLocation } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { demos, samples, isSampleRecord, type Row } from "./samples";
-import { mcp, repairHint, serverCard, serverInfo, versions } from "./mcp";
+import { repairHint } from "./repair";
+import { mcp, serverCard, serverInfo, versions } from "./mcp";
 import { normalizeMcpArguments } from "./normalize";
 import { extract } from "./extract";
 import { invoiceFallback, page, passport, badge, routes } from "./pages";
@@ -648,8 +649,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       if (path !== "/mcp" || !["DPP-01", "DPP-05"].includes(failed.id))
         friction(failed.id, failed.message);
       const report = { ...reports[bad], rowNumber: bad + 1 };
-      if (path !== "/mcp" && failed.id === "DPP-05")
-        return json({ ...report, error: failed.id, repairHint: repairHint(0) }, 400);
+      // Parameter sheets without a GTIN still receive a complete draft report.
+      const invalidGtin = failed.id === "DPP-01" && Object.hasOwn(rows[bad], "gtin");
+      if (path !== "/mcp" && (invalidGtin || failed.id === "DPP-02" || failed.id === "DPP-05"))
+        return json({ ...report, error: failed.id }, 400);
       return json(
         report,
         path === "/api/verify" ? 200 : 422,

@@ -30,6 +30,7 @@ it.each([
     expect(single.status).toBe(200);
     const report = await single.json<Row>();
     expect(report.valid).toBe(false);
+    expect(report.repairHint).toContain("DPP-01");
     expect(report.checks).toHaveLength(26);
     const batch = await post("v1/batch-verify", text, "text/csv");
     expect(batch.status).toBe(200);

@@ -1528,6 +1528,8 @@ it.each(["/api/check-url", "/api/verify", "/api/compile"])(
       const report = await response.json<Row>();
       expect(report.error).toBe("DPP-05");
       expect(report.repairHint).toContain("HTTPS");
+      expect(report.repairHint).toContain("Wise B2B intake");
+      expect(report.repairHint).toContain(origin + "/api/v1/lead");
       expect(report.repairHint).toContain(origin + "/checkout/pack49");
       expect(report.repairHint).toContain(origin + "/pricing#pricing-wise-panel");
     }
@@ -1558,4 +1560,57 @@ it("normalizes bare passport @id without upgrading explicit HTTP", async () => {
   const bare = link(r).slice(8);
   expect((await post("/api/verify", { ...r, "@id": bare })).status).toBe(200);
   expect((await post("/api/verify", { ...r, "@id": "http://" + bare })).status).toBe(400);
+});
+
+it.each(["/api/verify", "/api/compile"])(
+  "%s rejects damaged identifiers with repair instructions",
+  async (path) => {
+    for (const gtin of [
+      "12345678901",
+      "4.26073E+12",
+      "urn:epc:id:sgtin:123.456.7",
+      "(01)" + r.gtin + "(21)A",
+      r.gtin + ".1",
+      "-" + r.gtin,
+      "04260731420015",
+    ]) {
+      const response = await post(path, { ...r, gtin });
+      expect(response.status).toBe(400);
+      const report = await response.json<Row>();
+      expect(report.error).toBe(
+        gtin === "04260731420015" ? "DPP-02" : "DPP-01",
+      );
+      expect(report.repairHint).toContain(report.error);
+      expect(report.repairHint).toContain(
+        "$49 One-Time EU Battery Passport Readiness Pack " +
+          origin +
+          "/checkout/pack49",
+      );
+      expect(report.repairHint).toContain("Wise B2B intake");
+      expect(report.repairHint).toContain(origin + "/api/v1/lead");
+    }
+  },
+);
+
+it("keeps GTIN digits intact across verification and batch imports", async () => {
+  const { gtin, ...fields } = r;
+  for (const input of [
+    { GTIN: "(01)" + gtin },
+    { Product_GTIN: gtin + ".0" },
+    { "GtIn-14": "0426 0731-4200 10" },
+  ]) {
+    const response = await post("/api/verify", { ...fields, ...input });
+    expect(await response.json()).toMatchObject({
+      valid: true,
+      gs1DigitalLink: link(r),
+    });
+  }
+  const report = await (
+    await post(batchPath, [
+      { ...fields, GTIN: gtin + ".0" },
+      { ...r, gtin: "123" },
+    ])
+  ).json<Row>();
+  expect(report.results[0].valid).toBe(true);
+  expect(report.results[1].repairHint).toContain("DPP-01");
 });
