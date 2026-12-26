@@ -189,7 +189,9 @@ export class DppAdvisorAgent extends AIChatAgent<Env, AdvisorState> {
       inspect_passport_workspace: tool({
         description:
           "Inspect the active EU Battery Passport workspace, including current pack attributes, 26-rule Annex XIII pass/warning/fail status, Article 77 scope, and unconfirmed supplier evidence.",
-        inputSchema: z.object({}),
+        inputSchema: z.object({
+          focus: z.string().optional().describe("Optional focus area such as 'failures', 'gtin', 'carbon', or 'all'"),
+        }),
         execute: async () => {
           const ws = turnSnapshot;
           if (!ws) {
@@ -284,14 +286,19 @@ export class DppAdvisorAgent extends AIChatAgent<Env, AdvisorState> {
         description:
           "Propose a verified, human-confirmed patch to fix failing EU Battery Passport checks (using human decimal units: kWh, Ah, V, kg, %, ppm, YYYY-MM-DD). Never fabricates EORI, lab report refs, DoC refs, or CE/collection confirmations.",
         inputSchema: z.object({
-          title: z.string().min(3).max(120).describe("Short action title shown on the Confirm/Dismiss card"),
-          reason: z.string().min(5).max(400).describe("Clear explanation of why this change fixes the compliance issue"),
-          regulationRef: z.string().min(3).max(120).describe("Statutory or rule reference, e.g. 'Reg. (EU) 2023/1542 Art. 77 / DPP-02'"),
-          fields: z
-            .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-            .describe("Map of canonical battery passport fields to proposed human-decimal values"),
+          title: z.string().describe("Short action title shown on the Confirm/Dismiss card"),
+          reason: z.string().describe("Clear explanation of why this change fixes the compliance issue"),
+          regulationRef: z.string().describe("Statutory or rule reference, e.g. 'Reg. (EU) 2023/1542 Art. 77 / DPP-02'"),
+          patches: z
+            .array(
+              z.object({
+                field: z.string().describe("Canonical field name, e.g. 'gtin', 'ratedEnergyKwh', 'carbonFootprintClass'"),
+                value: z.string().describe("Proposed value in human decimal units as a string, e.g. '04260731420010', '0.72', 'B'"),
+              }),
+            )
+            .describe("List of canonical battery passport field updates"),
         }),
-        execute: async ({ title, reason, regulationRef, fields }) => {
+        execute: async ({ title, reason, regulationRef, patches }) => {
           const ws = turnSnapshot;
           if (!ws) {
             return { error: "No battery pack is loaded in the workspace." };
@@ -300,14 +307,45 @@ export class DppAdvisorAgent extends AIChatAgent<Env, AdvisorState> {
           const rejectedFields: string[] = [];
           const nextRow: Row = { ...ws.data };
 
-          for (const [k, v] of Object.entries(fields)) {
+          for (const item of patches) {
+            const k = item.field;
             if (!PATCHABLE_FIELDS.has(k)) {
               rejectedFields.push(k);
               continue;
             }
-            if (typeof v === "number" && !Number.isFinite(v)) {
-              rejectedFields.push(k);
-              continue;
+            // Coerce to expected canonical type (number vs string) using samples[0]
+            let v: string | number = item.value;
+            if (
+              [
+                "ratedCapacityAh",
+                "nominalVoltageV",
+                "ratedEnergyKwh",
+                "massKg",
+                "minVoltageV",
+                "maxVoltageV",
+                "cycleLifeCount",
+                "calendarLifeYears",
+                "capacityFadeThresholdPct",
+                "carbonFootprintKgCo2ePerKwh",
+                "cfRawMaterialsPct",
+                "cfManufacturingPct",
+                "cfDistributionPct",
+                "cfEndOfLifePct",
+                "recycledCobaltPct",
+                "recycledLithiumPct",
+                "recycledNickelPct",
+                "recycledLeadPct",
+                "mercuryPpm",
+                "cadmiumPpm",
+                "leadPpm",
+              ].includes(k)
+            ) {
+              const num = Number(item.value);
+              if (!Number.isFinite(num)) {
+                rejectedFields.push(k);
+                continue;
+              }
+              v = num;
             }
             if (ws.data[k] !== v) {
               changes.push({ field: k, before: ws.data[k] ?? null, after: v });
@@ -566,11 +604,26 @@ export class DppAdvisorAgent extends AIChatAgent<Env, AdvisorState> {
     const ai = createAI({ binding: this.env.AI });
     const tools = this.createTools(turnSnapshot);
 
+    let activeContextBlock = "Active workspace: No pack loaded yet.";
+    if (turnSnapshot) {
+      const rep = verify(turnSnapshot.data);
+      const fails = rep.checks.filter((c) => c.status === "fail").map((c) => `${c.id} (${c.field}): ${c.message}`);
+      const warns = rep.checks.filter((c) => c.status === "warning").map((c) => `${c.id} (${c.field}): ${c.message}`);
+      activeContextBlock = [
+        `Active workspace pack (revision ${turnSnapshot.revision}):`,
+        `- Model: ${turnSnapshot.data.model ?? "Unnamed"} | GTIN: ${turnSnapshot.data.gtin ?? "missing"} | Serial: ${turnSnapshot.data.serial ?? "missing"}`,
+        `- Category: ${turnSnapshot.data.batteryCategory ?? "missing"} | Chemistry: ${turnSnapshot.data.chemistry ?? "missing"} | ${turnSnapshot.data.nominalVoltageV ?? "?"} V × ${turnSnapshot.data.ratedCapacityAh ?? "?"} Ah = ${turnSnapshot.data.ratedEnergyKwh ?? "?"} kWh`,
+        `- Carbon: ${turnSnapshot.data.carbonFootprintKgCo2ePerKwh ?? "?"} kg CO2e/kWh, Class: ${turnSnapshot.data.carbonFootprintClass ?? "missing"}`,
+        `- Failing checks (${fails.length}): ${fails.length ? fails.join(" ; ") : "None"}`,
+        `- Warnings (${warns.length}): ${warns.length ? warns.join(" ; ") : "None"}`,
+      ].join("\n");
+    }
+
     const systemPrompt = [
       "You are the ClearDPP EU Battery Passport Engineer, a specialist in Regulation (EU) 2023/1542 (Article 7 Carbon Footprint, Article 8 Recycled Content, Article 77 & Annex XIII Battery Passport mandatory 18 February 2027) and ISO/IEC 18975 GS1 Digital Link.",
-      "Always inspect the active workspace first using `inspect_passport_workspace` when the user asks about their pack, errors, or fixes.",
-      "Use `diagnose_gtin_and_gs1` for GTIN Mod-10 check digits and GS1 URIs, and `evaluate_regulation_thresholds` for Article 77 scope and Article 8 documentation/minimum-content dates.",
-      "When concrete field corrections can fix failing checks, call `propose_passport_patch` so the user receives a Confirm/Dismiss Action Proposal Card with projected score impact.",
+      activeContextBlock,
+      "Use `diagnose_gtin_and_gs1` when checking or fixing GTIN Mod-10 check digits and GS1 URIs, and `evaluate_regulation_thresholds` for Article 77 scope and Article 8 documentation/minimum-content dates.",
+      "Whenever concrete field corrections can fix failing checks on the active pack, ALWAYS call `propose_passport_patch` so the user receives a Confirm/Dismiss Action Proposal Card with projected score impact.",
       "STRICT INTEGRITY RULES:",
       "- Never invent EORI numbers, test report references, EU Declaration of Conformity references, or confirm CE + separate-collection markings on the user's behalf.",
       "- Never divide total embodied kg CO2e by single-charge rated kWh; Article 7 intensity is kg CO2e per kWh of total energy delivered over expected service life.",
