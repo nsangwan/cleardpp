@@ -1580,6 +1580,7 @@ it.each(["/api/verify", "/api/compile"])(
       expect(report.error).toBe(
         gtin === "04260731420015" ? "DPP-02" : "DPP-01",
       );
+      expect(report.gs1DigitalLink).toBe("");
       expect(report.repairHint).toContain(report.error);
       expect(report.repairHint).toContain(
         "$49 One-Time EU Battery Passport Readiness Pack " +
@@ -1613,4 +1614,9 @@ it("keeps GTIN digits intact across verification and batch imports", async () =>
   ).json<Row>();
   expect(report.results[0].valid).toBe(true);
   expect(report.results[1].repairHint).toContain("DPP-01");
+});
+
+it("does not turn a short identifier into a GTIN-14 in a resolver error", async () => {
+  const response = await post("/api/check-url", { uri: link(r).replace(r.gtin, "12345") });
+  expect(await response.json()).toMatchObject({ error: "DPP-05", gtin: "" });
 });

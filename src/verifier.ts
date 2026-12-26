@@ -116,7 +116,7 @@ export function validateGs1DigitalLink(uri: string) {
   }
   return {
     valid: !errors.length,
-    gtin: gtin && gtin.padStart(14, "0"),
+    gtin: mod10(gtin) ? gtin.padStart(14, "0") : "",
     serial,
     batch,
     errors,
@@ -386,6 +386,6 @@ export function verify(r: Row) {
       : {}),
     checks,
     scope: s,
-    gs1DigitalLink,
+    gs1DigitalLink: mod10(r.gtin) ? gs1DigitalLink : "",
   };
 }
