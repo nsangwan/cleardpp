@@ -1,5 +1,6 @@
 import { base } from "./compiler";
 
+export const checkoutHosts = new Set(["cleardpp.pistacks.com", "dpp.pistacks.com", "dpp.preps.in"]);
 export const checkoutUrl = base + "/checkout/pack49";
 export const offers = {
   pack49: {

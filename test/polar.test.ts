@@ -10,7 +10,7 @@ import { env } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
 import worker from "../src/index";
 
-const url = "https://unit.test/api/webhooks/polar";
+const url = "https://cleardpp.pistacks.com/api/webhooks/polar";
 const key = randomBytes(24).toString("hex");
 const bindings = { ...env, POLAR_WEBHOOK_SECRET: key };
 const send = (
@@ -308,6 +308,8 @@ it.each(["subscription_id", "order_id"])(
           app: "cleardpp",
           kind: "funnel",
           stage: "checkout_paid",
+          order_id: createHash("sha256").update(order.id).digest("hex"),
+          totalAmountCents: 9900,
           isBot: false,
           route: "/api/webhooks/polar",
           context: "pro",
@@ -332,16 +334,16 @@ it("links pre-migration licenses on replay without undoing newer revocations", a
 
 it("recovers a pending payment once after an interrupted delivery", async () => {
   const ledger = env.DPP_DO.getByName("retry-test");
-  expect(await ledger.recordOrder("retry", undefined, 1, false, true)).toBe(
+  expect(await ledger.recordOrder("retry", undefined, 1, false, 9900)).toBe(
     true,
   );
-  expect(await ledger.recordOrder("retry", undefined, 1, false, true)).toBe(
+  expect(await ledger.recordOrder("retry", undefined, 1, false, 9900)).toBe(
     false,
   );
   await runInDurableObject(ledger, (_instance, state) => {
     state.storage.sql.exec(
-      "UPDATE state SET v=? WHERE k='paid:retry'",
-      JSON.stringify({ retryAfter: 0 }),
+      "UPDATE state SET v=json_set(v, '$.retryAfter', 0) WHERE k='paid:retry'",
+
     );
   });
   const remote = vi
@@ -357,9 +359,9 @@ it("recovers a pending payment once after an interrupted delivery", async () => 
       expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(
         "cleardpp:checkout_paid:" + createHash("sha256").update("retry").digest("hex"),
       );
-      expect(JSON.parse(String(init?.body)).isBot).toBe(false);
+      expect(JSON.parse(String(init?.body))).toMatchObject({ isBot: false, totalAmountCents: 9900 });
     }
-    expect(await ledger.recordOrder("retry", undefined, 1, false, true)).toBe(
+    expect(await ledger.recordOrder("retry", undefined, 1, false, 9900)).toBe(
       false,
     );
   } finally {
@@ -400,8 +402,8 @@ it("commits the order on Ops failure and serializes webhook and alarm retries", 
         sql.exec("SELECT v FROM state WHERE k='order:ops-retry'").one().v,
       ).toBe(JSON.stringify({ refunded: false, tier: "pro" }));
       sql.exec(
-        "UPDATE state SET v=? WHERE k='paid:ops-retry'",
-        JSON.stringify({ retryAfter: 0 }),
+        "UPDATE state SET v=json_set(v, '$.retryAfter', 0) WHERE k='paid:ops-retry'",
+
       );
     });
     const [first, second] = await Promise.all([
@@ -417,7 +419,7 @@ it("commits the order on Ops failure and serializes webhook and alarm retries", 
       expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(
         "cleardpp:checkout_paid:" + createHash("sha256").update("ops-retry").digest("hex"),
       );
-      expect(JSON.parse(String(init?.body)).isBot).toBe(false);
+      expect(JSON.parse(String(init?.body))).toMatchObject({ isBot: false, totalAmountCents: 9900 });
     }
   } finally {
     remote.mockRestore();
@@ -460,11 +462,117 @@ it("blocks conflicting order ownership and attributes paid retries to the produc
   const ledger = env.DPP_DO.getByName("scope-test");
   const remote = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, {status:204}));
   try {
-    await ledger.recordOrder("shared",undefined,1,false,true,"pack49");
+    await ledger.recordOrder("shared",undefined,1,false,4900,"pack49");
     await ledger.deliverPaid("shared");
     expect(JSON.parse(String(remote.mock.calls[0][1]?.body))).toMatchObject({context:"pack49", stage:"checkout_paid"});
     await ledger.recordLicense("shared-key",1,false,0,"shared");
-    await ledger.recordOrder("shared",undefined,1,false,false,"pro");
+    await ledger.recordOrder("shared",undefined,1,false,undefined,"pro");
     expect(await ledger.entitlement("shared-key",true)).toBe(false);
   } finally { remote.mockRestore(); }
+});
+
+it("never queues unqualified signed orders, even with a positive net amount", async () => {
+  const remote = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(null, { status: 202 }));
+  const excludedOrders = [
+    { total_amount: 0, discount_amount: 4900 },
+    { total_amount: undefined },
+    { total_amount: "4900" },
+    { total_amount: 0.5 },
+    { total_amount: Number.MAX_SAFE_INTEGER + 1 },
+    { id: "   " },
+    { metadata: { is_test: true } },
+    { metadata: { internal: "1" } },
+    { metadata: { source: "synthetic-check" } },
+    { environment: "sandbox" },
+    { livemode: false },
+    { metadata: { environment: "preview" } },
+  ];
+  try {
+    const cases = [
+      ...excludedOrders.map((fields) => ({
+        fields,
+        test: false,
+        internal: false,
+        target: url,
+      })),
+      { fields: {}, test: true, internal: false, target: url },
+      { fields: {}, test: false, internal: true, target: url },
+      { fields: {}, test: false, internal: false, target: url + "?preview=1" },
+      {
+        fields: {},
+        test: false,
+        internal: false,
+        target: "https://preview.workers.dev/api/webhooks/polar",
+      },
+    ];
+    for (const [i, { fields, test, internal, target }] of cases.entries()) {
+      const body = JSON.stringify({
+        type: "order.paid",
+        test,
+        data: {
+          id: "excluded-" + i,
+          product_id: env.POLAR_PRODUCT_ID,
+          product: { organization_id: env.POLAR_ORGANIZATION_ID },
+          created_at: new Date().toISOString(),
+          billing_reason: "purchase",
+          total_amount: 4900,
+          net_amount: 4500,
+          status: "paid",
+          paid: true,
+          ...fields,
+        },
+      });
+      const headers = new Headers({ ...signed(body), "x-ops-capture": "1" });
+      if (internal) headers.set("X-PiStack-Internal", "1");
+      const response = await worker.fetch(
+        new Request(target, { method: "POST", headers, body }),
+        bindings,
+        createExecutionContext(),
+      );
+      expect(response.status).toBe(200);
+    }
+    expect(remote).not.toHaveBeenCalled();
+    await runInDurableObject(
+      env.DPP_DO.getByName("polar-licenses"),
+      (_, state) => {
+        expect(
+          state.storage.sql
+            .exec("SELECT k FROM state WHERE k GLOB 'paid:*'")
+            .toArray(),
+        ).toEqual([]);
+      },
+    );
+  } finally {
+    remote.mockRestore();
+  }
+});
+
+it("retires legacy alarms without payment evidence", async () => {
+  const ledger = env.DPP_DO.getByName("legacy-payment");
+  await ledger.recordOrder("legacy", undefined, 1, false);
+  await runInDurableObject(ledger, async (_, state) => {
+    state.storage.sql.exec(
+      "INSERT INTO state VALUES('paid:legacy', ?)",
+      JSON.stringify({ retryAfter: 0 }),
+    );
+    await state.storage.setAlarm(Date.now() + 60000);
+  });
+  const remote = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(null, { status: 202 }));
+  try {
+    expect(await runDurableObjectAlarm(ledger)).toBe(true);
+    expect(remote).not.toHaveBeenCalled();
+    await runInDurableObject(ledger, (_, state) => {
+      expect(
+        state.storage.sql
+          .exec("SELECT k FROM state WHERE k='paid:legacy'")
+          .toArray(),
+      ).toEqual([]);
+    });
+  } finally {
+    remote.mockRestore();
+  }
 });

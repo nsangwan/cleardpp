@@ -381,21 +381,28 @@ it("pro and free AI budgets", async () => {
   }
   expect(await db.reserve("pro", false, true, 10000)).toBe(true);
 });
-it("returns actionable Polar and Wise links for unpaid bulk", async () => {
-  const response = await post("/api/compile", {
-    rows: samples.slice(0, 2).map((s) => ({ ...s, serial: "bulk" })),
-  });
-  expect(response.status).toBe(402);
-  expect(await response.json()).toMatchObject({
-    _meta: {
-      upgrade: {
-        checkoutUrl: origin + "/checkout/pack49",
-        checkoutRoute: origin + "/checkout/pack49",
-        wiseInvoiceUrl: origin + "/pricing#pricing-wise-panel",
+it.each([
+  "/api/compile",
+  "/api/v1/export/workbook",
+  "/api/v1/export/supplier-chase",
+])(
+  "returns actionable Polar and Wise links for unpaid bulk at %s",
+  async (path) => {
+    const response = await post(path, {
+      rows: samples.slice(0, 2).map((s) => ({ ...s, serial: "bulk" })),
+    });
+    expect(response.status).toBe(402);
+    expect(await response.json()).toMatchObject({
+      _meta: {
+        upgrade: {
+          checkoutUrl: origin + "/checkout/pack49",
+          checkoutRoute: origin + "/checkout/pack49",
+          wiseInvoiceUrl: origin + "/pricing#pricing-wise-panel",
+        },
       },
-    },
-  });
-});
+    });
+  },
+);
 it("supplier validation, receipt and replay", async () => {
   const { token, receipt } = await (
     await post("/api/invite", { row: r })
@@ -1494,8 +1501,10 @@ it.each(["http://localhost:5105", "http://[::1]", "http://127.0.0.1", origin])("
   }
 });
 
-it.each(["pack49","starter29"])("keeps %s separate from configured Pro", async tier => {
-  const path = "/checkout/" + tier;
+it.each(["/checkout/", "/api/checkout/"].flatMap(prefix =>
+  ["pack49", "49", "starter29"].map(alias => prefix + alias),
+))("keeps %s separate from configured Pro", async path => {
+  const tier = path.endsWith("starter29") ? "starter29" : "pack49";
   const getCheckout = (accept:string, url?:string) => worker.fetch(
     new Request(origin + path, {headers:{Accept:accept}}),
     {...env, ["POLAR_"+tier.toUpperCase()+"_CHECKOUT_URL"]:url},

@@ -1,3 +1,4 @@
+import { checkoutHosts } from "./pro";
 import { shouldSkipOpsFetch } from "./opsTelemetry";
 import { Webhook } from "standardwebhooks";
 import type { Row } from "./samples";
@@ -30,6 +31,38 @@ async function readBody(req: Request) {
 
 function identifier(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 128;
+}
+
+function nonProduction(fields?: Row) {
+  if (!fields) return false;
+  for (const [key, value] of Object.entries(fields)) {
+    const name = key.replace(/[-_]/g, "").toLowerCase();
+    if (
+      /^(?:is)?(?:sandbox|test|synthetic|internal|preview|testmode|sandboxmode|pistackinternal)$/.test(
+        name,
+      ) &&
+      ![false, 0, "false", "0"].includes(value)
+    )
+      return true;
+    if (
+      /^(?:islive|live|livemode|paid)$/.test(name) &&
+      ![true, 1, "true", "1"].includes(value)
+    )
+      return true;
+    if (
+      ["environment", "env", "mode"].includes(name) &&
+      !/^(production|prod|live)$/i.test(String(value))
+    )
+      return true;
+    if (
+      name === "source" &&
+      /(?:^|[^a-z0-9])(sandbox|test|testing|qa|synthetic|internal|preview|smoke|mock|staging|local|dev)(?:$|[^a-z0-9])/i.test(
+        String(value),
+      )
+    )
+      return true;
+  }
+  return false;
 }
 
 export async function polarWebhook(
@@ -107,17 +140,24 @@ export async function polarWebhook(
     )
       return status(400);
     const ledger = env.DPP_DO.getByName("polar-licenses");
+    const endpoint = new URL(req.url);
     const purchase =
       !refunded &&
       ["purchase", "subscription_create"].includes(order.billing_reason) &&
+      order.id.trim() === order.id &&
+      Number.isSafeInteger(order.total_amount) &&
       order.total_amount > 0 &&
+      checkoutHosts.has(endpoint.host) &&
+      endpoint.protocol === "https:" &&
+      !nonProduction(Object.fromEntries(endpoint.searchParams)) &&
+      ![event, event.metadata, order, order.metadata].some(nonProduction) &&
       !shouldSkipOpsFetch(req);
     await ledger.recordOrder(
       order.id,
       order.subscription_id ?? undefined,
       created,
       refunded,
-      purchase,
+      purchase ? order.total_amount : undefined,
       tier,
     );
     // Replays can drain pending events without reapplying the entitlement.

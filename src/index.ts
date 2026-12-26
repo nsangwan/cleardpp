@@ -26,7 +26,7 @@ import {
   handleSummaryRequest,
 } from "./conversion";
 import { emitOps, ipHash, mcpClient, OPS_APP as app, sanitizeOpsMessage, shouldSkipOpsFetch } from "./opsTelemetry";
-import { checkoutUrl, upgrade, checkoutLocation } from "./pro";
+import { checkoutUrl, upgrade, checkoutLocation, checkoutHosts } from "./pro";
 import { base, compile, documents, hash, link } from "./compiler";
 import { verify, scope, categories, validateGs1DigitalLink } from "./verifier";
 import { demos, samples, isSampleRecord, type Row } from "./samples";
@@ -45,7 +45,6 @@ type Bindings = Env & {
   ADVISOR_SESSION_SECRET?: string;
 };
 const key = "5c6092d468ae1af94bb8fb58d7d04f63";
-const checkoutHosts = new Set(["cleardpp.pistacks.com", "dpp.pistacks.com", "dpp.preps.in"]);
 const json = (data: unknown, status = 200) =>
   Response.json(data, {
     status,
@@ -138,13 +137,15 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   const feedback = path === "/api/price-feedback";
   if (feedback && !post) return fail("POST required", 405);
   if (path === "/api/webhooks/polar") return polarWebhook(req, env);
-  if (/^\/(?:api\/)?checkout(?:\/(?:pro|polar|pack49|starter29))?\/?$/.test(path)) {
+  const checkout = /^\/(?:api\/)?checkout(?:\/(pro|polar|pack49|49|starter29))?\/?$/.exec(path);
+  if (checkout) {
     if (req.method !== "GET" && req.method !== "HEAD")
       return new Response(null, {
         status: 405,
         headers: { Allow: "GET, HEAD" },
       });
-    const tier = path.includes("/pack49") ? "pack49" : path.includes("/starter29") ? "starter29" : "pro";
+    const alias = checkout[1];
+    const tier = alias === "49" || alias === "pack49" ? "pack49" : alias === "starter29" ? "starter29" : "pro";
     const location = checkoutLocation(env, tier);
     const accept = req.headers.get("Accept") ?? "";
     if (

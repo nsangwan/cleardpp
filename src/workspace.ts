@@ -67,9 +67,14 @@ export class DppWorkspaceDO extends DurableObject<Env> {
     subscriptionId: string | undefined,
     created: number,
     refunded: boolean,
-    countPurchase = false,
+    totalAmountCents?: number,
     tier: Tier = "pro",
   ) {
+    const countPurchase =
+      !refunded &&
+      Number.isSafeInteger(totalAmountCents) &&
+      totalAmountCents !== undefined &&
+      totalAmountCents > 0;
     // Arm recovery before committing the order and its pending event together.
     if (
       countPurchase &&
@@ -113,8 +118,11 @@ export class DppWorkspaceDO extends DurableObject<Env> {
         )
           this.put(sub, { created, refunded, tier });
       }
-      if (refunded || !countPurchase) return false;
-      this.put("paid:" + id, { retryAfter: Date.now() + 60000 });
+      if (!countPurchase) return false;
+      this.put("paid:" + id, {
+        totalAmountCents,
+        retryAfter: Date.now() + 60000,
+      });
       return true;
     });
   }
@@ -123,10 +131,25 @@ export class DppWorkspaceDO extends DurableObject<Env> {
   private sending = new Map<string, Promise<boolean>>();
   async deliverPaid(id: string): Promise<boolean> {
     const key = "paid:" + id;
-    if (!this.get(key)) return true;
+    const pending = this.get(key);
+    if (!pending) return true;
+    const order = this.get("order:" + id);
+    const { totalAmountCents } = pending;
+    // Legacy pending rows lack verified totals. Never infer one from the tier.
+    if (
+      !id.trim() ||
+      !order?.tier ||
+      order.conflict ||
+      order.refunded ||
+      !Number.isSafeInteger(totalAmountCents) ||
+      totalAmountCents <= 0
+    ) {
+      this.sql.exec("DELETE FROM state WHERE k=?", key);
+      return true;
+    }
     const active = this.sending.get(id);
     if (active) return active;
-    const attempt = sendPaid(hash(id), this.get("order:" + id)?.tier).then(
+    const attempt = sendPaid(hash(id), totalAmountCents, order.tier).then(
       (ok) => {
         if (ok) this.sql.exec("DELETE FROM state WHERE k=?", key);
         return ok;

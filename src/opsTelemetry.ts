@@ -26,8 +26,7 @@ export type OpsEventPayload =
         | "sample_run"
         | "mcp_call"
         | "upgrade_click"
-        | "lead_intent"
-        | "checkout_paid";
+        | "lead_intent";
       route: string;
       toolName?: string;
       referrer?: string;
@@ -266,7 +265,11 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
 
 // Only invoked for signed, product-matched first purchases. Do not forward
 // webhook headers or classify the payment provider as a visitor.
-export async function sendPaid(orderHash: string, tier: import("./pro").Tier = "pro"): Promise<boolean> {
+export async function sendPaid(
+  orderHash: string,
+  totalAmountCents: number,
+  tier: import("./pro").Tier,
+): Promise<boolean> {
   try {
     const response = await fetch(OPS_INGEST_URL, {
       method: "POST",
@@ -280,6 +283,8 @@ export async function sendPaid(orderHash: string, tier: import("./pro").Tier = "
         app: OPS_APP,
         kind: "funnel",
         stage: "checkout_paid",
+        order_id: orderHash,
+        totalAmountCents,
         route: "/api/webhooks/polar",
         context: tier,
         isBot: false,
