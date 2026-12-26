@@ -279,3 +279,24 @@ it("preserves the original GTIN and rejects overlong AI 01 values", () => {
   expect(diagnoseGtin("04260731420010.0").cleaned).toBe("04260731420010");
   expect(parseGs1ElementString("(01)042607314200109(21)A")?.gtin).toBeUndefined();
 });
+
+it("normalizes operator columns consistently across upload, paste and batch", async () => {
+  const text = template
+    .replace("EBIKE-2027-001", "OWN-006")
+    .replace("economicOperatorEori,manufacturerName,manufacturingCountry",
+      "EORI No.,Manufacturer Legal Name,Country of Manufacture")
+    .replace("DE123456789012345", "de-123 456789012345")
+    .replace(",DE,", ",de,");
+  const upload = await ingestDocument({ filename: "own.csv", text });
+  if ("error" in upload) throw Error(upload.error);
+  for (const row of [upload.rows[0], extract(text)[0]]) {
+    expect(row).toMatchObject({
+      economicOperatorEori: "DE123456789012345",
+      manufacturerName: "Spree Mobility GmbH",
+      manufacturingCountry: "DE",
+    });
+    expect(verify(row).valid).toBe(true);
+  }
+  expect(batchVerify(text, true, () => {})).toMatchObject({ summary: { passed: 1 } });
+  expect(() => extract("EORI,economicOperatorEori\nDE123,DE456")).toThrow("Conflicting operator");
+});

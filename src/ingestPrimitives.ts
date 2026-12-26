@@ -1,4 +1,4 @@
-import { normalizeGtin } from "./normalize";
+import { normalizeGtin, operatorColumn } from "./normalize";
 import countries from "i18n-iso-countries";
 import enLocale from "i18n-iso-countries/langs/en.json";
 import { codes, mod10 } from "./verifier";
@@ -382,7 +382,7 @@ export function normalizeCountry(raw: unknown): { value?: string; converted: boo
   const s = String(raw ?? "").trim();
   if (!s) return { converted: false };
   const upper = s.toUpperCase();
-  if (/^[A-Z]{2}$/.test(upper) && countries.isValid(upper)) {
+  if (/^[a-zA-Z]{2}$/.test(s) && countries.isValid(upper)) {
     return { value: upper, converted: false };
   }
   const byName = countries.getAlpha2Code(s, "en");
@@ -475,9 +475,8 @@ const HEADER_SYNONYMS: [RegExp, string][] = [
   [/^(?:gtin(?:\s*(?:8|12|13|14))?|ean(?:\s*(?:8|13))?|upc(?:\s*a)?|product\s*gtin|barcode|ai\s*01)$/, "gtin"],
   [/^(?:serial|serial\s*no|serial\s*number|s\s*n|unit\s*id|pack\s*serial|ai\s*21)$/, "serial"],
   [/^(?:batch|batch\s*no|batch\s*number|lot|lot\s*no|lot\s*number|ai\s*10)$/, "batch"],
-  [/^(?:economic\s*operator\s*eori|eori|importer\s*eori|operator\s*eori|eori\s*number)$/, "economicOperatorEori"],
-  [/^(?:manufacturer\s*name|manufacturer|oem|producer|company\s*name)$/, "manufacturerName"],
-  [/^(?:manufacturing\s*country|country\s*of\s*origin|origin\s*country|origin|country)$/, "manufacturingCountry"],
+  [/^(?:oem|producer|company\s*name)$/, "manufacturerName"],
+  [/^origin$/, "manufacturingCountry"],
   [/^(?:manufacturing\s*date|production\s*date|mfg\s*date|manufacture\s*date|date\s*of\s*manufacture)$/, "manufacturingDate"],
   [/^(?:placing\s*on\s*market\s*date|market\s*date|eu\s*market\s*date|release\s*date|import\s*date)$/, "placingOnMarketDate"],
   [/^(?:battery\s*category|category|battery\s*type|application)$/, "batteryCategory"],
@@ -567,6 +566,8 @@ export function mapSupplierHeader(rawHeader: string): MappedHeader | null {
     .trim()
     .toLowerCase();
   if (!cleaned) return null;
+  const operator = operatorColumn(cleaned);
+  if (operator) return { canonical: operator };
   for (const [re, canonical] of HEADER_SYNONYMS) {
     if (re.test(cleaned)) {
       if (canonical === "carbonFootprintAmbiguous") {

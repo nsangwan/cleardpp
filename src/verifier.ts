@@ -209,10 +209,11 @@ export function verify(r: Row) {
   rule(
     eori &&
       filled(r.manufacturerName) &&
+      typeof r.manufacturingCountry === "string" &&
       /^[A-Z]{2}$/.test(r.manufacturingCountry) &&
       countries.isValid(r.manufacturingCountry),
     "economicOperatorEori",
-    "Provide EORI, manufacturer and an ISO alpha-2 country.",
+    "Enter the EORI (2 letters followed by 1–15 letters or digits), manufacturer name and two-letter ISO manufacturing country code.",
   );
   rule(
     date(r.manufacturingDate) &&
@@ -273,7 +274,9 @@ export function verify(r: Row) {
   rule(
     range(cf, 15, 250),
     "carbonFootprintKgCo2ePerKwh",
-    "Confirm unusual intensity. Enter more than 0 and at most 1,000 kg CO₂e/kWh.",
+    range(cf, Number.MIN_VALUE, 1000)
+      ? "Check the supplier value in kg CO₂e/kWh. Values outside 15–250 are advisory."
+      : "Enter more than 0 and at most 1,000 kg CO₂e/kWh. Use intensity per kWh of lifetime energy delivered.",
     range(cf, Number.MIN_VALUE, 1000),
   );
   const parts = [
@@ -381,7 +384,8 @@ export function verify(r: Row) {
   const failure = checks.find((x) => x.status === "fail");
   return {
     valid: !failure,
-    ...(failure && checks.some((c) => c.id === "DPP-05" && c.status === "fail")
+    ...(failure && (["DPP-06", "DPP-15"].includes(failure.id) ||
+      checks.some((c) => c.id === "DPP-05" && c.status === "fail"))
       ? { repairHint: repairHint(0, failure) }
       : {}),
     checks,

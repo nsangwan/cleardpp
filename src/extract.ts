@@ -1,9 +1,10 @@
+import { normalizeOperator, operatorColumn } from "./normalize";
 import { parameterSheet } from "./parameters";
 import { parse } from "csv-parse/sync";
 import { samples, type Row } from "./samples";
 // The downloadable template explicitly asks for both markings.
 export function templateColumn(header: string) {
-  return header === "ceAndSeparateCollectionMarked" ? "ceMarked" : header;
+  return header === "ceAndSeparateCollectionMarked" ? "ceMarked" : operatorColumn(header) ?? header;
 }
 
 export function extract(raw: string, onRecord?: (record: Row) => void): Row[] {
@@ -21,6 +22,8 @@ export function extract(raw: string, onRecord?: (record: Row) => void): Row[] {
         const columns = headers.map(templateColumn);
         if (columns.filter((key) => key === "ceMarked").length > 1)
           throw Error("Conflicting marking columns");
+        if (columns.some((key, i) => operatorColumn(key) && columns.indexOf(key) !== i))
+          throw Error("Conflicting operator columns");
         return columns;
       },
       trim: true,
@@ -42,7 +45,7 @@ export function extract(raw: string, onRecord?: (record: Row) => void): Row[] {
         if (!Object.hasOwn(samples[0], k)) continue;
         row[k] = fieldValue(k, v);
       }
-      return row;
+      return normalizeOperator(row);
     })
     .filter((r) => Object.keys(r).length);
 }

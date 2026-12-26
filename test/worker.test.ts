@@ -1433,7 +1433,14 @@ it("attributes discovery and tool attempts once, excluding malformed JSON and no
 });
 
 const own = { ...r, serial: "OWN-123" };
+const ownCsv = [
+  Object.keys(own).map(k => k === "economicOperatorEori" ? "EORI No." : k).join(","),
+  Object.values(own).join(",").replace(r.economicOperatorEori, "de-123 456789012345"),
+].join("\n");
 it.each([
+  ["/api/v1/batch-verify", ownCsv, ["real_run", "own_data_success"]],
+  ["/api/v1/batch-verify", ownCsv.replace("de-123", "de-!"), ["real_run"]],
+  ["/api/verify", { ...own, economicOperatorEori: "de-123 456", manufacturingCountry: "de" }, ["real_run", "own_data_success"]],
   ["/api/verify", own, ["real_run", "own_data_success"]],
   ["/api/verify", r, ["sample_run"]],
   ["/api/verify", {}, []],
@@ -1459,8 +1466,8 @@ it.each([
     await worker.fetch(
       new Request(origin + route, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-ops-capture": "1" },
-        body: JSON.stringify(body),
+        headers: { "Content-Type": typeof body === "string" ? "text/csv" : "application/json", "x-ops-capture": "1" },
+        body: typeof body === "string" ? body : JSON.stringify(body),
       }),
       env,
       ctx,
@@ -1636,4 +1643,39 @@ it("keeps GTIN digits intact across verification and batch imports", async () =>
 it("does not turn a short identifier into a GTIN-14 in a resolver error", async () => {
   const response = await post("/api/check-url", { uri: link(r).replace(r.gtin, "12345") });
   expect(await response.json()).toMatchObject({ error: "DPP-05", gtin: "" });
+});
+
+it("accepts formatted operator details and keeps in-range intensity advisories", async () => {
+  for (const value of [0.1, 15, 250, 1000]) {
+    const response = await post("/api/verify", { row: {
+      ...own, economicOperatorEori: " de-001 23a ", manufacturingCountry: " de ",
+      carbonFootprintKgCo2ePerKwh: value,
+    } });
+    const report = await response.json<Row>();
+    expect(report.valid).toBe(true);
+    expect(report.checks.find((c: Row) => c.id === "DPP-15").status)
+      .toBe(value < 15 || value > 250 ? "warning" : "pass");
+    expect(report.repairHint).toBeUndefined();
+  }
+});
+
+it.each([
+  ...["", "DE", "DE-12!", "DE--123", "DE1234567890123456", "1D23", "DEß"].map(
+    economicOperatorEori => ["DPP-06", { economicOperatorEori }] as const),
+  ...["ZZ", "DEU", ["DE"], ""].map(
+    manufacturingCountry => ["DPP-06", { manufacturingCountry }] as const),
+  ["DPP-06", { manufacturerName: "  " }],
+  ...[0, -1, 1000.01, null, "62 kg CO2e/kWh"].map(
+    carbonFootprintKgCo2ePerKwh => ["DPP-15", { carbonFootprintKgCo2ePerKwh, confirmUnusualIntensity: true }] as const),
+] as const)("returns actionable %s guidance for invalid input %#", async (id, fields) => {
+  const response = await post("/api/verify", { ...own, ...fields });
+  const report = await response.json<Row>();
+  expect(report.valid).toBe(false);
+  expect(report.checks).toContainEqual(expect.objectContaining({ id, status: "fail" }));
+  const details = id === "DPP-06"
+    ? ["economicOperatorEori", "manufacturerName", "manufacturingCountry", "1–15", "alpha-2"]
+    : ["carbonFootprintKgCo2ePerKwh", "more than 0", "at most 1,000 kg CO₂e/kWh", "No confirmation flag"];
+  for (const part of [id, ...details, "$49", origin + "/checkout/pack49", "Wise B2B intake",
+    origin + "/pricing#pricing-wise-panel", origin + "/api/v1/lead"])
+    expect(report.repairHint).toContain(part);
 });

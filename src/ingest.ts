@@ -1,3 +1,4 @@
+import { normalizeEori } from "./normalize";
 import * as XLSX from "xlsx";
 import { parse } from "csv-parse/sync";
 import { extractText } from "unpdf";
@@ -147,6 +148,14 @@ function convertCellValue(
     }
     return {
       evidence: { ...baseEv, reviewRequired: true, warning: `Invalid CN/TARIC code "${rawStr}" (expected 8-digit CN code).` },
+    };
+  }
+
+  if (canonicalField === "economicOperatorEori") {
+    const value = normalizeEori(rawStr);
+    return {
+      value,
+      evidence: { ...baseEv, normalizedValue: value, method: value === rawStr ? "exact" : "converted" },
     };
   }
 

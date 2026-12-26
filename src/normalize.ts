@@ -261,6 +261,36 @@ function gtinField(row: Row): unknown {
   return aliases.length === 1 ? row[aliases[0]] : primary;
 }
 
+export function operatorColumn(header: string) {
+  const key = header.toLowerCase().replace(/[\s_./#-]+/g, "");
+  if (/^(?:(?:economic)?operator|importer)?eori(?:no|number|id)?$/.test(key))
+    return "economicOperatorEori";
+  if (/^(?:manufacturer(?:legal)?name|manufacturer|mfrname|mfgname|oemname)$/.test(key))
+    return "manufacturerName";
+  if (/^(?:(?:manufacturing|mfg|production|origin)country|countryof(?:manufacture|manufacturing|origin)|country)(?:code|iso2)?$/.test(key))
+    return "manufacturingCountry";
+}
+
+export function normalizeEori(raw: string) {
+  const value = raw.trim();
+  // Only remove separators between groups. Check ASCII before case conversion.
+  return /^[a-zA-Z]{2}(?:[ \t]*(?:-[ \t]*)?[a-zA-Z0-9])+$/.test(value)
+    ? value.replace(/[ \t-]/g, "").toUpperCase()
+    : value;
+}
+
+export function normalizeOperator(row: Row): Row {
+  const result = { ...row };
+  if (typeof row.economicOperatorEori === "string")
+    result.economicOperatorEori = normalizeEori(row.economicOperatorEori);
+  if (typeof row.manufacturerName === "string")
+    result.manufacturerName = row.manufacturerName.trim();
+  const country = row.manufacturingCountry;
+  if (typeof country === "string" && /^[a-zA-Z]{2}$/.test(country.trim()))
+    result.manufacturingCountry = country.trim().toUpperCase();
+  return result;
+}
+
 export function normalizeRowGtin(row: Row): Row {
   const gtin = gtinField(row);
   return typeof gtin === "string" ? { ...row, gtin: normalizeGtin(gtin) } : row;
@@ -280,7 +310,7 @@ function firstNonBlankString(obj: Row, keys: string[]): string | undefined {
 function normalizePassportRow(value: unknown): unknown {
   const camelized = camelize(value);
   if (!isObject(camelized)) return camelized;
-  const row = normalizeRowGtin(camelized);
+  const row = normalizeOperator(normalizeRowGtin(camelized));
 
   if (typeof row.serial !== "string" || !row.serial.trim()) {
     const alias = firstNonBlankString(row, serialAliasKeys);

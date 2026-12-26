@@ -1,4 +1,4 @@
-import { normalizeRowGtin } from "./normalize";
+import { normalizeOperator, normalizeRowGtin } from "./normalize";
 import { parameterSheet } from "./parameters";
 import { parse } from "csv-parse/sync";
 import { fieldValue, templateColumn } from "./extract";
@@ -72,7 +72,7 @@ export function batchVerify(
       upgrade,
     };
 
-  rows = rows.map(normalizeRowGtin);
+  rows = rows.map((row) => normalizeOperator(normalizeRowGtin(row)));
   const results = rows.map((row, i) => ({
     rowNumber: i + 1,
     serial: row.serial ?? "",
